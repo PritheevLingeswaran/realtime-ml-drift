@@ -3,7 +3,8 @@
 A new model is not automatically a better one, and recent traffic may contain the very attack we
 want to catch. So nothing here happens by itself:
 
-1. `train` fits a shadow model on recent events. Its scores are recorded but never used.
+1. A shadow model is trained: an anomaly model on recent events, or a fraud model on events that
+   people have labelled. Its scores are recorded but never used.
 2. `report` shows how the alerts of both models differ.
 3. `promote` swaps the two. The old model keeps scoring as the shadow, so promoting again is the
    way back.
@@ -19,11 +20,12 @@ from typing import Any
 
 import numpy as np
 
+from src.feature_engineering.featurizer import Row
+from src.models.errors import ModelActionError
+from src.models.fraud_model import FraudScorer
 from src.models.scorer import ModelScorer
 
-
-class ModelActionError(Exception):
-    """The requested step is not possible yet. The message says why."""
+Scorer = ModelScorer | FraudScorer
 
 
 @dataclass(frozen=True)
@@ -38,43 +40,39 @@ class ShadowModel:
         self, live: ModelScorer, new_scorer: Callable[[], ModelScorer], cfg: ShadowConfig
     ) -> None:
         self.cfg = cfg
-        self.live = live
+        self.live: Scorer = live
         self.live_version = 1
-        self.shadow: ModelScorer | None = None
+        self.shadow: Scorer | None = None
         self.shadow_version: int | None = None
         self.training = False
         self._new_scorer = new_scorer
+        self._features = live.enabled_features
         self._last_version = 1
         self._recent: deque[tuple[float, ...]] = deque(maxlen=cfg.train_events)
         # (event id, live score, shadow score) for events that both models have scored.
         self._pairs: deque[tuple[str, float, float]] = deque(maxlen=cfg.comparison_events)
 
-    def observe(
-        self, event_ids: list[str], feats: list[dict[str, float]], live_scores: list[float]
-    ) -> None:
+    def observe(self, event_ids: list[str], rows: list[Row], live_scores: list[float]) -> None:
         """Call for every scored event."""
-        names = self.live.enabled_features
-        self._recent.extend(tuple(f[n] for n in names) for f in feats)
+        self._recent.extend(tuple(float(r[n]) for n in self._features) for r in rows)
         if self.shadow is not None:
-            shadow_scores = [s for s, _ in self.shadow.score_batch(feats)]
+            shadow_scores = [s for s, _ in self.shadow.score_batch(rows)]
             self._pairs.extend(zip(event_ids, live_scores, shadow_scores, strict=True))
 
     def training_data(self) -> np.ndarray:
-        if self.training:
-            raise ModelActionError("training is already running")
         if len(self._recent) < self.cfg.train_events:
             raise ModelActionError(
                 f"only {len(self._recent)} of {self.cfg.train_events} training events collected"
             )
         return np.array(self._recent, dtype=float)
 
-    def fit(self, x: np.ndarray) -> ModelScorer:
+    def fit_anomaly_model(self, x: np.ndarray) -> ModelScorer:
         """Slow, and touches no shared state, so it can run in another thread."""
         scorer = self._new_scorer()
         scorer.fit(x)
         return scorer
 
-    def start_shadow(self, scorer: ModelScorer) -> None:
+    def start_shadow(self, scorer: Scorer) -> None:
         self._last_version += 1
         self.shadow, self.shadow_version = scorer, self._last_version
         self._pairs.clear()
@@ -105,7 +103,10 @@ class ShadowModel:
     def report(self, live_threshold: float, shadow_threshold: Callable[[list[float]], float]) -> dict:
         out: dict[str, Any] = {
             "live_version": self.live_version,
+            "live_kind": self.live.kind,
             "shadow_version": self.shadow_version,
+            "shadow_kind": self.shadow.kind if self.shadow is not None else None,
+            "shadow_details": self.shadow.details if self.shadow is not None else {},
             "training": self.training,
             "training_events_collected": len(self._recent),
             "events_compared": len(self._pairs),
@@ -132,8 +133,8 @@ class ShadowModel:
         return list(itertools.islice(newest_first, limit))
 
     def snapshot_state(self) -> dict[str, Any]:
-        """Everything except the live model, which is saved as `scorer`."""
         return {
+            "live": self.live.snapshot_state(),
             "live_version": self.live_version,
             "shadow_version": self.shadow_version,
             "last_version": self._last_version,
@@ -143,6 +144,7 @@ class ShadowModel:
         }
 
     def load_snapshot_state(self, payload: dict[str, Any]) -> None:
+        self.live = self._restore(payload["live"])
         self.live_version = int(payload["live_version"])
         self._last_version = int(payload["last_version"])
         self._recent.clear()
@@ -151,6 +153,12 @@ class ShadowModel:
         self._pairs.extend((str(i), float(a), float(b)) for i, a, b in payload["pairs"])
         self.shadow = self.shadow_version = None
         if payload["shadow"] is not None:
-            self.shadow = self._new_scorer()
-            self.shadow.load_snapshot_state(payload["shadow"])
+            self.shadow = self._restore(payload["shadow"])
             self.shadow_version = int(payload["shadow_version"])
+
+    def _restore(self, state: dict[str, Any]) -> Scorer:
+        if state["kind"] == FraudScorer.kind:
+            return FraudScorer.from_state(state)
+        scorer = self._new_scorer()
+        scorer.load_snapshot_state(state)
+        return scorer

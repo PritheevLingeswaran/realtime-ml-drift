@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic_core import from_json, to_json
 
-SNAPSHOT_SCHEMA_VERSION = 3
+SNAPSHOT_SCHEMA_VERSION = 4
 
 
 @dataclass
@@ -93,8 +93,7 @@ def build_snapshot_payload(state: Any) -> dict[str, Any]:
         "threshold": state.threshold.snapshot_state(),
         "drift": state.drift.snapshot_state(),
         "features": state.featurizer.store.snapshot_state(),
-        "scorer": state.scorer.snapshot_state(),
-        "shadow_model": state.models.snapshot_state(),
+        "models": state.models.snapshot_state(),
         "alerts": state.alerts.state_dict(),
         "runtime": {
             # Why: restart recovery should preserve dedupe state so a replay immediately after
@@ -121,8 +120,7 @@ def restore_snapshot_payload(state: Any, payload: dict[str, Any]) -> None:
     state.threshold.load_snapshot_state(payload["threshold"])
     state.drift.load_snapshot_state(payload["drift"])
     state.featurizer.store.load_snapshot_state(payload["features"])
-    state.scorer.load_snapshot_state(payload["scorer"])
-    state.models.load_snapshot_state(payload["shadow_model"])
+    state.models.load_snapshot_state(payload["models"])
     state.alerts.load_state_dict(payload["alerts"])
     runtime = payload["runtime"]
     state.runtime.seen_event_ids.clear()

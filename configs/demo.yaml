@@ -16,6 +16,10 @@ feature_engineering:
   # The *_5m feature names are fixed in code, so here they cover 60 seconds.
   window_seconds: 60
 
+feedback:
+  # A demo has no time to wait for reports.
+  label_delay_seconds: 0
+
 monitoring:
   log_level: INFO
 

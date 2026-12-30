@@ -14,5 +14,7 @@ class Alert(BaseModel):
     threshold: float = Field(..., ge=0.0, le=1.0)
     severity: Literal["low", "medium", "high", "critical"]
     reason: str
+    # The same reasons one by one, most important first, see src/models/explain.py.
+    reasons: list[dict[str, Any]] = Field(default_factory=list)
     drift_state: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] | None = None

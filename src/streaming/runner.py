@@ -7,7 +7,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import structlog
@@ -15,10 +15,14 @@ import structlog
 from src.drift.adaptation import AdaptationConfig, ThresholdController
 from src.drift.monitor import DriftConfig, DriftMonitor
 from src.drift.raw_inputs import RawInputConfig
-from src.feature_engineering.featurizer import Featurizer
+from src.feature_engineering.featurizer import CATEGORY_FIELDS, Featurizer, Row, with_context
 from src.feature_engineering.window_store import EntityWindowStore, WindowConfig
+from src.feedback.store import FeedbackConfig, FeedbackStore
+from src.models.errors import ModelActionError
+from src.models.explain import explain, summary
+from src.models.fraud_model import train_and_test
 from src.models.scorer import ModelScorer
-from src.models.shadow import ShadowConfig, ShadowModel
+from src.models.shadow import Scorer, ShadowConfig, ShadowModel
 from src.monitoring import metrics as m
 from src.monitoring.alerts import AlertStore
 from src.monitoring.logger import configure_logging
@@ -68,6 +72,7 @@ class ServiceState:
     config: dict[str, Any]
     featurizer: Featurizer
     models: ShadowModel
+    feedback: FeedbackStore
     drift: DriftMonitor
     threshold: ThresholdController
     alerts: AlertStore
@@ -76,7 +81,7 @@ class ServiceState:
     snapshot_store: SnapshotStore | None = None
 
     @property
-    def scorer(self) -> ModelScorer:
+    def scorer(self) -> Scorer:
         """The model whose scores are used."""
         return self.models.live
 
@@ -309,6 +314,7 @@ def _record_snapshot_result(state: ServiceState, error: BaseException | None) ->
 
 def save_final_snapshot(state: ServiceState) -> None:
     """Save state on shutdown, so that a normal restart loses nothing."""
+    state.feedback.close()
     store = state.snapshot_store
     if store is None:
         return
@@ -485,6 +491,17 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
         path = str(cfg.get("state", {}).get("snapshot", {}).get("path", "data/processed/state/snapshot.json"))
         snapshot_store = SnapshotStore(path=path)
 
+    def feedback_failed(error: Exception) -> None:
+        m.ERRORS_TOTAL.labels(component="feedback").inc()
+        logger.error("feedback_store_failed", error=str(error))
+
+    feedback_path = None
+    if snapshot_store is not None:
+        feedback_path = os.path.splitext(snapshot_store.path)[0] + ".feedback.db"
+    feedback = FeedbackStore(
+        FeedbackConfig(path=feedback_path, **cfg.get("feedback", {})), on_error=feedback_failed
+    )
+
     runtime = _build_runtime(cfg)
 
     # Initialize metrics state
@@ -494,6 +511,7 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
         config=cfg,
         featurizer=featurizer,
         models=models,
+        feedback=feedback,
         drift=drift,
         threshold=threshold,
         alerts=alerts,
@@ -509,13 +527,29 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
     return state
 
 
-async def train_shadow_model(state: ServiceState) -> None:
-    """Train on recent events, in another thread so that scoring goes on."""
+async def train_shadow_model(
+    state: ServiceState, kind: Literal["anomaly", "fraud"] = "anomaly"
+) -> None:
+    """Train in another thread, so that scoring goes on.
+
+    anomaly: learn what is usual from recent events. fraud: learn from POST /feedback.
+    """
     models = state.models
-    x = models.training_data()
+    if models.training:
+        raise ModelActionError("training is already running")
+
+    def train_fraud_model() -> Scorer:
+        numeric = [*state.featurizer.enabled_features, "hour"]
+        data = state.feedback.training_data(required=[*numeric, *CATEGORY_FIELDS])
+        return train_and_test(data, numeric, state.feedback.cfg.min_frauds)
+
     models.training = True
     try:
-        scorer = await asyncio.to_thread(models.fit, x)
+        if kind == "fraud":
+            state.feedback.flush()
+            scorer: Scorer = await asyncio.to_thread(train_fraud_model)
+        else:
+            scorer = await asyncio.to_thread(models.fit_anomaly_model, models.training_data())
     finally:
         models.training = False
     models.start_shadow(scorer)
@@ -542,7 +576,7 @@ def _severity(score: float, threshold: float) -> str:
 def _finalize_scored_event(
     state: ServiceState,
     e: Event,
-    feats: dict[str, float],
+    row: Row,
     score: float,
     raw: float,
     *,
@@ -559,7 +593,7 @@ def _finalize_scored_event(
     }
     drift_t0 = time.perf_counter()
     with m.DRIFT_LATENCY.time():
-        drift_state = state.drift.update(feats=feats, score=score, ts=e.ts, raw=e.model_dump())
+        drift_state = state.drift.update(feats=row, score=score, ts=e.ts, raw=e.model_dump())
     _ = (time.perf_counter() - drift_t0) * 1000.0
     timings_ms["drift_adwin"] = float(drift_state.adwin_time_ms)
     timings_ms["drift_ks_psi"] = float(drift_state.expensive_checks_time_ms)
@@ -609,7 +643,10 @@ def _finalize_scored_event(
     _apply_processing_lag(state, e.ts, ingest_wall_ts)
 
     is_anom = score >= new_thr
+    reasons: list[dict[str, Any]] = []
     if is_anom:
+        window_seconds = float(state.config["feature_engineering"]["window_seconds"])
+        reasons = explain(state.scorer, row, float(new_thr), window_seconds)
         sev = _severity(score, new_thr)
         alert = Alert(
             alert_id=stable_id("alert", e.event_id, e.ts, score),
@@ -619,7 +656,8 @@ def _finalize_scored_event(
             score=float(score),
             threshold=float(new_thr),
             severity=sev,  # type: ignore[arg-type]
-            reason="score>=threshold",
+            reason=summary(reasons),
+            reasons=reasons,
             drift_state=drift_state.to_dict(),
             metadata={
                 "merchant_category": e.merchant_category,
@@ -629,6 +667,9 @@ def _finalize_scored_event(
         )
         state.alerts.add(alert)
         m.ALERTS_EMITTED.labels(severity=sev).inc()
+    state.feedback.remember(
+        e.event_id, e.ts, float(score), bool(is_anom), state.models.live_version, row
+    )
 
     if drift_state.drift_evaluated:
         m.DRIFT_ALERT_TOTAL.inc()
@@ -670,6 +711,7 @@ def _finalize_scored_event(
         "model_version": state.models.live_version,
         "threshold": float(new_thr),
         "is_anomaly": bool(is_anom),
+        "reasons": [r["text"] for r in reasons],
         "drift_active": bool(drift_state.drift_active),
         "drift_fixed_active": bool(drift_state.drift_fixed_active),
         "drift_warning_active": bool(drift_state.drift_warning_active),
@@ -767,16 +809,17 @@ async def process_event(
         _try_snapshot(state)
         return {"status": "warming_up", "event_id": e.event_id, "timings_ms": {"feature_engineering": feature_ms, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
 
+    row = with_context(feats, e)
     with m.SCORE_LATENCY.time():
         score_t0 = time.perf_counter()
-        score, raw = state.scorer.score(feats)
+        score, raw = state.scorer.score(row)
         score_ms = (time.perf_counter() - score_t0) * 1000.0
     m.EVENTS_SCORED.inc()
-    state.models.observe([e.event_id], [feats], [score])
+    state.models.observe([e.event_id], [row], [score])
     out = _finalize_scored_event(
         state=state,
         e=e,
-        feats=feats,
+        row=row,
         score=score,
         raw=raw,
         ingest_wall_ts=ingest_wall_ts,
@@ -815,7 +858,7 @@ async def process_events_batch(
             _mark_seen(state, e.event_id)
 
     score_indices: list[int] = []
-    score_feats: list[dict[str, float]] = []
+    score_rows: list[Row] = []
     for i, feats in enumerate(feats_batch):
         if feats is None:
             continue
@@ -828,15 +871,15 @@ async def process_events_batch(
             outputs[i] = {"status": "warming_up", "event_id": events[i].event_id, "timings_ms": outputs[i]["timings_ms"] if outputs[i] else {"feature_engineering": 0.0, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
             continue
         score_indices.append(i)
-        score_feats.append(feats)
+        score_rows.append(with_context(feats, events[i]))
 
-    if score_feats:
+    if score_rows:
         with m.SCORE_LATENCY.time():
             score_t0 = time.perf_counter()
-            scored = state.scorer.score_batch(score_feats)
+            scored = state.scorer.score_batch(score_rows)
             batch_score_ms = (time.perf_counter() - score_t0) * 1000.0
         state.models.observe(
-            [events[i].event_id for i in score_indices], score_feats, [score for score, _ in scored]
+            [events[i].event_id for i in score_indices], score_rows, [score for score, _ in scored]
         )
         for rel_i, (score, raw) in enumerate(scored):
             i = score_indices[rel_i]
@@ -844,13 +887,13 @@ async def process_events_batch(
             outputs[i] = _finalize_scored_event(
                 state=state,
                 e=events[i],
-                feats=score_feats[rel_i],
+                row=score_rows[rel_i],
                 score=score,
                 raw=raw,
                 ingest_wall_ts=(ingest_wall_ts[i] if ingest_wall_ts and i < len(ingest_wall_ts) else None),
             )
             outputs[i]["timings_ms"]["feature_engineering"] = outputs[i].get("timings_ms", {}).get("feature_engineering", 0.0)
-            outputs[i]["timings_ms"]["scoring"] = batch_score_ms / max(1, len(score_feats))
+            outputs[i]["timings_ms"]["scoring"] = batch_score_ms / max(1, len(score_rows))
 
     return [o if o is not None else {"status": "warming_up"} for o in outputs]
 
@@ -1043,6 +1086,7 @@ def state_view(state: ServiceState) -> dict[str, Any]:
     return {
         "model_ready": bool(state.scorer.ready),
         "model_version": state.models.live_version,
+        "model_kind": state.scorer.kind,
         "burn_in_done": bool(state.runtime.burn_in_done),
         "stream_status": state.runtime.stream_status,
         "tracked_entities": len(state.featurizer.store),

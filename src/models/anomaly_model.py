@@ -9,7 +9,7 @@ from sklearn.ensemble import IsolationForest
 from src.models.small_batch_forest import SmallBatchForest
 
 # Up to about this many events, SmallBatchForest is faster than scikit-learn.
-SMALL_BATCH = 64
+SMALL_BATCH = 128
 
 
 class AnomalyModel(Protocol):

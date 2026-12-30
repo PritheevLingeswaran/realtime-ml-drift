@@ -26,6 +26,9 @@ DROPPED_EVENTS_TOTAL = Counter("dropped_events_total", "Total events dropped due
 DROP_RATE = Gauge("drop_rate", "Dropped events divided by offered events under explicit overload policy")
 QUEUE_OVERFLOW_TOTAL = Counter("queue_overflow_total", "Total queue overflow events", ["policy"])
 ADMIN_ACTIONS_TOTAL = Counter("admin_actions_total", "Administrative actions", ["action", "result"])
+FEEDBACK_TOTAL = Counter(
+    "feedback_total", "Events that someone labelled", ["is_fraud", "was_flagged"]
+)
 
 # Pre-initialize labeled counters so they always export series (even when zero).
 EVENTS_INGESTED.labels(source="stream").inc(0)
@@ -44,6 +47,7 @@ ERRORS_TOTAL.labels(component="api").inc(0)
 ERRORS_TOTAL.labels(component="alert_sink").inc(0)
 ERRORS_TOTAL.labels(component="snapshot").inc(0)
 ERRORS_TOTAL.labels(component="kafka_commit").inc(0)
+ERRORS_TOTAL.labels(component="feedback").inc(0)
 DUPLICATE_EVENTS_TOTAL.labels(source="stream").inc(0)
 DUPLICATE_EVENTS_TOTAL.labels(source="api").inc(0)
 QUEUE_OVERFLOW_TOTAL.labels(policy="drop").inc(0)
@@ -51,6 +55,9 @@ QUEUE_OVERFLOW_TOTAL.labels(policy="backpressure").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="freeze_adaptation", result="success").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="unfreeze_adaptation", result="success").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="refresh_reference", result="success").inc(0)
+for _is_fraud in ("true", "false"):
+    for _was_flagged in ("true", "false"):
+        FEEDBACK_TOTAL.labels(is_fraud=_is_fraud, was_flagged=_was_flagged).inc(0)
 for _action in ("train_model", "promote_model", "discard_model"):
     for _result in ("success", "refused"):
         ADMIN_ACTIONS_TOTAL.labels(action=_action, result=_result).inc(0)

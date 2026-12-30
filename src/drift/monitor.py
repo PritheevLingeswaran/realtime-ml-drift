@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,6 +18,7 @@ from src.drift.stats import (
     ks_hist_stat,
     psi_with_reference,
 )
+from src.feature_engineering.featurizer import Row
 
 
 @dataclass
@@ -134,6 +135,9 @@ class DriftMonitor:
         }
         self._ref_scores: list[float] = []
         self._cur_scores: deque[float] = deque(maxlen=cfg.window_size)
+        # What the model was given for these scores, see rescore.
+        self._ref_rows: list[Row] = []
+        self._cur_rows: deque[Row] = deque(maxlen=cfg.window_size)
         self._ref_psi: dict[str, PsiReference] = {}
         self._ref_sorted_feats: dict[str, np.ndarray] = {}
         self._ref_n_feats: dict[str, int] = {}
@@ -160,7 +164,7 @@ class DriftMonitor:
 
     def update(
         self,
-        feats: dict[str, float],
+        feats: Row,
         score: float,
         ts: float,
         raw: Mapping[str, Any] | None = None,
@@ -175,6 +179,7 @@ class DriftMonitor:
             for k in self.feature_names:
                 self._ref_feats[k].append(float(feats.get(k, 0.0)))
             self._ref_scores.append(float(score))
+            self._ref_rows.append(feats)
             if len(self._ref_scores) == self.cfg.reference_window_events:
                 self._build_reference_cache()
             self._state.last_update_ts = ts
@@ -188,6 +193,7 @@ class DriftMonitor:
         for k in self.feature_names:
             self._cur_feats[k].append(float(feats.get(k, 0.0)))
         self._cur_scores.append(float(score))
+        self._cur_rows.append(feats)
 
         self._eval_tick += 1
         self._state.last_update_ts = ts
@@ -443,6 +449,7 @@ class DriftMonitor:
         for k in self.feature_names:
             self._ref_feats[k] = list(self._cur_feats[k])[-self.cfg.reference_window_events :]
         self._ref_scores = list(self._cur_scores)[-self.cfg.reference_window_events :]
+        self._ref_rows = list(self._cur_rows)[-self.cfg.reference_window_events :]
         self._build_reference_cache()
         if self._raw is not None:
             self._raw.refresh_reference()
@@ -452,19 +459,14 @@ class DriftMonitor:
             self._state.small_drift_active = False
             self._state.small_drift_reasons = []
 
-    def rescore(self, score_rows: Callable[[list[dict[str, float]]], list[float]]) -> None:
+    def rescore(self, score_rows: Callable[[list[Row]], list[float]]) -> None:
         """Recompute the stored scores with a new model, for the same events.
 
         Otherwise the change of model would look like a change of the data. The feature reference
         stays: a new model does not make new traffic normal.
         """
-
-        def rows(store: Mapping[str, Iterable[float]]) -> list[dict[str, float]]:
-            columns = zip(*(store[k] for k in self.feature_names), strict=True)
-            return [dict(zip(self.feature_names, values, strict=True)) for values in columns]
-
-        self._ref_scores = score_rows(rows(self._ref_feats))
-        current = score_rows(rows(self._cur_feats))
+        self._ref_scores = score_rows(self._ref_rows)
+        current = score_rows(list(self._cur_rows))
         self._cur_scores.clear()
         self._cur_scores.extend(current)
         if len(self._ref_scores) >= self.cfg.reference_window_events:
@@ -521,6 +523,8 @@ class DriftMonitor:
             "cur_feats": {k: list(v) for k, v in self._cur_feats.items()},
             "ref_scores": list(self._ref_scores),
             "cur_scores": list(self._cur_scores),
+            "ref_rows": list(self._ref_rows),
+            "cur_rows": list(self._cur_rows),
             "feat_psi_hist": {k: list(v) for k, v in self._feat_psi_hist.items()},
             "feat_ks_ratio_hist": {k: list(v) for k, v in self._feat_ks_ratio_hist.items()},
             "feat_psi_thr": dict(self._feat_psi_thr),
@@ -561,6 +565,10 @@ class DriftMonitor:
         self._cur_scores.clear()
         for x in payload.get("cur_scores", []):  # type: ignore[union-attr]
             self._cur_scores.append(float(x))
+
+        self._ref_rows = list(payload["ref_rows"])  # type: ignore[call-overload]
+        self._cur_rows.clear()
+        self._cur_rows.extend(payload["cur_rows"])  # type: ignore[arg-type]
 
         if len(self._ref_scores) >= self.cfg.min_samples:
             self._build_reference_cache()

@@ -74,6 +74,14 @@ shadow_model:
   min_shadow_events: 2000      # events to compare before promotion is allowed
   comparison_events: 5000
 
+# Scored events are remembered, so that POST /feedback can say later which of them were fraud, and
+# POST /admin/model/train?kind=fraud can learn from that. The file is next to the snapshot. With
+# snapshots disabled they are kept in memory only, at most 50000.
+feedback:
+  max_events: 2000000          # must cover the label delay; known frauds are always kept
+  label_delay_seconds: 604800  # an event that nobody reported after 7 days counts as normal
+  min_frauds: 50               # known frauds needed to train a model
+
 drift:
   reference_window_events: 2000
   current_window_events: 800

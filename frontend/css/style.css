@@ -576,11 +576,21 @@ body::after {
   font-weight: 500;
   color: var(--text-primary);
   margin-bottom: 5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
-.alert-meta { font-size: 0.7rem; color: var(--text-muted); display: flex; gap: 10px; align-items: center; }
+.alert-meta { font-size: 0.7rem; color: var(--text-muted); display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.alert-meta > * { white-space: nowrap; }
+.feedback-btn {
+  padding: 2px 9px;
+  border: 1px solid var(--text-muted);
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.feedback-btn:hover, .feedback-btn:focus-visible { border-color: var(--cyan); color: var(--cyan); }
+.feedback-done { color: var(--emerald); }
 .alert-time { color: var(--text-secondary); font-size: 0.7rem; white-space: nowrap; font-family: var(--mono); }
 
 /* ===== BOTTOM GRID ===== */

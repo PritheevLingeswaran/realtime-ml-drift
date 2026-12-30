@@ -294,6 +294,12 @@ class _State(_Section):
     snapshot: _Snapshot
 
 
+class _Feedback(_Section):
+    max_events: Annotated[int, Field(ge=1000)] = 2_000_000
+    label_delay_seconds: NonNegative = 604_800
+    min_frauds: Annotated[int, Field(ge=20)] = 50
+
+
 class _Security(_Section):
     admin_api_key: str = ""
     require_api_key: bool = False
@@ -310,6 +316,7 @@ class _Config(_Section):
     monitoring: _Monitoring
     api: _Api
     state: _State
+    feedback: _Feedback = _Feedback()
     security: _Security
     # Used by benchmark scripts only.
     benchmarking: dict[str, Any] = {}

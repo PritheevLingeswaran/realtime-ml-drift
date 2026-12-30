@@ -18,9 +18,11 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import FileResponse, Response
 
 from src.api.middleware import RateLimiter, RequestLimitsMiddleware
-from src.models.shadow import ModelActionError
+from src.feedback.store import FeedbackStoreError
+from src.models.errors import ModelActionError
 from src.monitoring import metrics as m
 from src.schemas.event_schema import Event
+from src.schemas.feedback_schema import FeedbackRequest
 from src.streaming.runner import (
     ServiceState,
     build_state,
@@ -97,6 +99,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
         # The default handler repeats the input, which fails for infinity and echoes user data.
         errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]
         return JSONResponse({"detail": errors}, status_code=422)
+
+    @app.exception_handler(FeedbackStoreError)
+    async def feedback_unavailable(_request: Request, _exc: FeedbackStoreError) -> JSONResponse:
+        return JSONResponse({"detail": "feedback_store_unavailable"}, status_code=503)
 
     async def client_key(x_api_key: str | None = Header(default=None)) -> None:
         if not require_key:
@@ -242,13 +248,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
         x_api_key: str | None = Header(default=None),
         x_admin_actor: str | None = Header(default=None),
         reason: str = Query(default="manual_model_change"),
+        kind: Literal["anomaly", "fraud"] = Query(default="anomaly"),
     ) -> dict:
-        """train a shadow model, promote it (again: go back to the old model), or discard it."""
+        """train a shadow model, promote it (again: go back to the old model), or discard it.
+
+        kind is for training only: "anomaly" learns from recent events, "fraud" from feedback.
+        """
         _require_admin_key(state, x_api_key)
         actor = x_admin_actor or "unknown"
         try:
             if action == "train":
-                await train_shadow_model(state)
+                await train_shadow_model(state, kind)
             elif action == "promote":
                 promote_shadow_model(state)
             else:
@@ -265,9 +275,55 @@ def create_app(config_path: str | None = None) -> FastAPI:
             actor=actor,
             reason=reason,
             live_version=report["live_version"],
+            live_kind=report["live_kind"],
             shadow_version=report["shadow_version"],
+            shadow_kind=report["shadow_kind"],
         )
         return {"status": "ok", "actor": actor, "reason": reason, **report}
+
+    @app.post("/feedback")
+    async def feedback(
+        body: FeedbackRequest,
+        x_api_key: str | None = Header(default=None),
+        x_admin_actor: str | None = Header(default=None),
+    ) -> dict:
+        """Say which events were fraud and which were not. A later answer replaces an earlier one.
+
+        Needs the admin key: whoever can send this decides what the next model learns.
+        """
+        _require_admin_key(state, x_api_key)
+        actor = x_admin_actor or "unknown"
+        labels = {label.event_id: label.is_fraud for label in body.labels}
+        state.feedback.flush()
+        found, unknown = await asyncio.to_thread(state.feedback.label, labels, actor)
+        for label in found:
+            if label["is_new"]:
+                m.FEEDBACK_TOTAL.labels(
+                    is_fraud=str(label["is_fraud"]).lower(),
+                    was_flagged=str(label["was_flagged"]).lower(),
+                ).inc()
+        state.logger.info(
+            "admin_action",
+            audit_type="admin",
+            action="feedback",
+            actor=actor,
+            saved=len(found),
+            frauds=sum(label["is_fraud"] for label in found),
+            unknown=len(unknown),
+        )
+        if not found:
+            raise HTTPException(status_code=404, detail="unknown_event_ids")
+        return {"status": "ok", "actor": actor, "saved": len(found), "unknown_event_ids": unknown}
+
+    @app.get("/feedback/quality")
+    async def feedback_quality(
+        x_api_key: str | None = Header(default=None),
+        days: float = Query(default=30.0, gt=0, le=3650),
+    ) -> dict:
+        """How good the alerts were, according to the feedback so far."""
+        _require_admin_key(state, x_api_key)
+        state.feedback.flush()
+        return await asyncio.to_thread(state.feedback.quality, days)
 
     @app.get("/alerts", dependencies=[Depends(client_key)])
     async def alerts(limit: int = Query(default=200, ge=1)) -> list[dict]:
