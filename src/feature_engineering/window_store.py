@@ -6,10 +6,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from src.schemas.event_schema import Event
+from src.schemas.event_schema import BaseEvent
 
-# Amounts are summed as whole millionths. Adding and removing floats leaves tiny errors behind,
-# so equal amounts would give a standard deviation of 3e-7 instead of 0. The model then learns
+# Numbers are summed as whole millionths. Adding and removing floats leaves tiny errors behind,
+# so equal values would give a standard deviation of 3e-7 instead of 0. The model then learns
 # from that noise, and a restart changes scores.
 _SCALE = 1_000_000
 
@@ -19,6 +19,9 @@ class WindowConfig:
     window_seconds: int
     max_events_per_entity: int
     max_entities: int = 200_000
+    # Fields of the event that are summed, and fields whose different values are counted.
+    numbers: tuple[str, ...] = ("amount",)
+    counted: tuple[str, ...] = ("merchant_id", "country")
 
 
 class WindowEvent(NamedTuple):
@@ -26,13 +29,12 @@ class WindowEvent(NamedTuple):
 
     event_id: str
     ts: float
-    amount: float
-    merchant_id: str
-    country: str
+    numbers: tuple[float, ...]
+    counted: tuple[str, ...]
 
     @property
-    def units(self) -> int:
-        return round(self.amount * _SCALE)
+    def units(self) -> list[int]:
+        return [round(x * _SCALE) for x in self.numbers]
 
 
 @dataclass
@@ -46,35 +48,39 @@ class _EntityStats:
     """
 
     max_events: int
+    n_numbers: int
+    n_counted: int
     events: deque[WindowEvent] = field(init=False)
-    sum_units: int = 0
-    sumsq_units: int = 0
-    merchant_counts: dict[str, int] = field(default_factory=dict)
-    country_counts: dict[str, int] = field(default_factory=dict)
+    sum_units: list[int] = field(init=False)
+    sumsq_units: list[int] = field(init=False)
+    counts: list[dict[str, int]] = field(init=False)
     last_event_ts: float = 0.0
 
     def __post_init__(self) -> None:
         self.events = deque(maxlen=self.max_events)
+        self.sum_units = [0] * self.n_numbers
+        self.sumsq_units = [0] * self.n_numbers
+        self.counts = [{} for _ in range(self.n_counted)]
 
     def append(self, e: WindowEvent) -> None:
         # Drop the oldest event by hand, so that the aggregates stay exact at capacity.
         if len(self.events) == self.max_events:
             self.pop_oldest()
         self.events.append(e)
-        units = e.units
-        self.sum_units += units
-        self.sumsq_units += units * units
-        self.merchant_counts[e.merchant_id] = self.merchant_counts.get(e.merchant_id, 0) + 1
-        self.country_counts[e.country] = self.country_counts.get(e.country, 0) + 1
+        for i, units in enumerate(e.units):
+            self.sum_units[i] += units
+            self.sumsq_units[i] += units * units
+        for counts, key in zip(self.counts, e.counted, strict=True):
+            counts[key] = counts.get(key, 0) + 1
         self.last_event_ts = max(self.last_event_ts, e.ts)
 
     def pop_oldest(self) -> None:
         e = self.events.popleft()
-        units = e.units
-        self.sum_units -= units
-        self.sumsq_units -= units * units
-        _decrement(self.merchant_counts, e.merchant_id)
-        _decrement(self.country_counts, e.country)
+        for i, units in enumerate(e.units):
+            self.sum_units[i] -= units
+            self.sumsq_units[i] -= units * units
+        for counts, key in zip(self.counts, e.counted, strict=True):
+            _decrement(counts, key)
 
 
 def _decrement(counts: dict[str, int], key: str) -> None:
@@ -96,20 +102,28 @@ class EntityWindowStore:
 
     def __init__(self, cfg: WindowConfig) -> None:
         self.cfg = cfg
+        self._number_names = [(n, f"{n}_sum", f"{n}_mean", f"{n}_std", f"{n}_change") for n in cfg.numbers]
+        self._counted_names = [f"unique_{n}" for n in cfg.counted]
         # Ordered from least to most recently active, so idle entities are always at the front.
         self._entities: OrderedDict[str, _EntityStats] = OrderedDict()
 
     def __len__(self) -> int:
         return len(self._entities)
 
-    def add(self, e: Event) -> None:
+    def _new_stats(self) -> _EntityStats:
+        cfg = self.cfg
+        return _EntityStats(cfg.max_events_per_entity, len(cfg.numbers), len(cfg.counted))
+
+    def add(self, e: BaseEvent) -> None:
         st = self._entities.get(e.entity_id)
         if st is None:
-            st = self._entities[e.entity_id] = _EntityStats(self.cfg.max_events_per_entity)
+            st = self._entities[e.entity_id] = self._new_stats()
         else:
             self._entities.move_to_end(e.entity_id)
 
-        st.append(WindowEvent(e.event_id, e.ts, e.amount, e.merchant_id, e.country))
+        numbers = tuple(getattr(e, n) for n in self.cfg.numbers)
+        counted = tuple(getattr(e, n) for n in self.cfg.counted)
+        st.append(WindowEvent(e.event_id, e.ts, numbers, counted))
         cutoff = e.ts - float(self.cfg.window_seconds)
         while st.events and st.events[0].ts < cutoff:
             st.pop_oldest()
@@ -127,63 +141,51 @@ class EntityWindowStore:
         st = self._entities.get(entity_id)
         return st.events if st is not None else deque()
 
-    def compute_features(self, e: Event) -> dict[str, float]:
+    def compute_features(self, e: BaseEvent) -> dict[str, float]:
         """Compute features for event e using window that includes e.
 
         Safety behavior is preserved: if the most recent event is the current event,
-        window features are computed on strictly prior events only. "amount" is the event's own.
+        window features are computed on strictly prior events only. The numbers are the event's own:
+        without them, an unusual value could only raise the score of the next event.
         """
         window = float(self.cfg.window_seconds)
-        empty = {
-            # Without this, an unusual amount could only raise the score of the next event.
-            "amount": float(e.amount),
-            "cnt_5m": 0.0,
-            "amt_sum_5m": 0.0,
-            "amt_mean_5m": 0.0,
-            "amt_std_5m": 0.0,
-            "uniq_merchant_5m": 0.0,
-            "uniq_country_5m": 0.0,
-            # Capped at the window: anything older has been forgotten anyway.
-            "time_since_last": window,
-            "rate_per_min": 0.0,
-        }
+        out = {n: float(getattr(e, n)) for n in self.cfg.numbers}
         st = self._entities.get(e.entity_id)
-        if st is None or not st.events:
-            return empty
-
-        cnt = len(st.events)
-        sum_units = st.sum_units
-        sumsq_units = st.sumsq_units
-        uniq_merchant = len(st.merchant_counts)
-        uniq_country = len(st.country_counts)
-        previous = st.events[-1]
-
-        # Drop current event when present at tail to avoid leakage.
-        if previous.event_id == e.event_id:
+        cnt = len(st.events) if st is not None else 0
+        # Leave out the current event when it is at the tail, to avoid leakage.
+        tail = st.events[-1] if st is not None and cnt and st.events[-1].event_id == e.event_id else None
+        if tail is not None:
             cnt -= 1
-            if cnt == 0:
-                return empty
-            tail, previous = previous, st.events[-2]
-            units = tail.units
-            sum_units -= units
-            sumsq_units -= units * units
-            uniq_merchant -= int(st.merchant_counts[tail.merchant_id] == 1)
-            uniq_country -= int(st.country_counts[tail.country] == 1)
+        if st is None or cnt == 0:
+            out["count"] = 0.0
+            for _, *parts in self._number_names:
+                out.update(dict.fromkeys(parts, 0.0))
+            out.update(dict.fromkeys(self._counted_names, 0.0))
+            # Capped at the window: anything older has been forgotten anyway.
+            out["time_since_last"] = window
+            out["rate_per_min"] = 0.0
+            return out
 
-        # Exact integer arithmetic until the final division, so this is never negative.
-        variance_times_cnt_squared = cnt * sumsq_units - sum_units * sum_units
-        dur = max(1.0, e.ts - st.events[0].ts)
-        return {
-            "amount": float(e.amount),
-            "cnt_5m": float(cnt),
-            "amt_sum_5m": sum_units / _SCALE,
-            "amt_mean_5m": sum_units / (cnt * _SCALE),
-            "amt_std_5m": math.sqrt(variance_times_cnt_squared) / (cnt * _SCALE),
-            "uniq_merchant_5m": float(uniq_merchant),
-            "uniq_country_5m": float(uniq_country),
-            "time_since_last": float(min(window, max(0.0, e.ts - previous.ts))),
-            "rate_per_min": float((cnt / dur) * 60.0),
-        }
+        out["count"] = float(cnt)
+        tail_units = tail.units if tail is not None else [0] * len(self._number_names)
+        for i, (n, sum_name, mean_name, std_name, change_name) in enumerate(self._number_names):
+            units = tail_units[i]
+            sum_units = st.sum_units[i] - units
+            sumsq_units = st.sumsq_units[i] - units * units
+            # Exact integer arithmetic until the final division, so this is never negative.
+            variance_times_cnt_squared = cnt * sumsq_units - sum_units * sum_units
+            out[sum_name] = sum_units / _SCALE
+            mean = sum_units / (cnt * _SCALE)
+            out[mean_name] = mean
+            out[change_name] = out[n] - mean
+            out[std_name] = math.sqrt(variance_times_cnt_squared) / (cnt * _SCALE)
+        for i, name in enumerate(self._counted_names):
+            only_tail = tail is not None and st.counts[i][tail.counted[i]] == 1
+            out[name] = float(len(st.counts[i]) - int(only_tail))
+        previous = st.events[-2] if tail is not None else st.events[-1]
+        out["time_since_last"] = float(min(window, max(0.0, e.ts - previous.ts)))
+        out["rate_per_min"] = float((cnt / max(1.0, e.ts - st.events[0].ts)) * 60.0)
+        return out
 
     def snapshot_state(self) -> dict[str, Any]:
         # Why: bounded per-entity state must survive restart to avoid feature cold-start regressions.
@@ -194,7 +196,7 @@ class EntityWindowStore:
     def load_snapshot_state(self, state: dict[str, Any]) -> None:
         self._entities.clear()
         for entity_id, rows in state.get("entities", []):
-            st = _EntityStats(max_events=self.cfg.max_events_per_entity)
-            for row in rows:
-                st.append(WindowEvent(*row))
+            st = self._new_stats()
+            for event_id, ts, numbers, counted in rows:
+                st.append(WindowEvent(event_id, ts, tuple(numbers), tuple(counted)))
             self._entities[str(entity_id)] = st
