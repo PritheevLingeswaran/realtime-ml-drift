@@ -37,6 +37,13 @@
 - Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
+### Dashboard
+- New dashboard: one clear status, alerts with the values behind them, the steps from feedback to a new
+  model, and service figures. It works on phones, with the keyboard, and in light and dark.
+- Fix: the tabs did nothing, and the chart under "Processing lag" showed the drift score.
+- The public copy plays a recording of the service. It used to be a page without any style.
+- Nothing is loaded from other websites any more. Add `GET /history` for the last half hour.
+
 ### Behaviour changes
 - `time_since_last` was always 0. It now measures the gap to the previous event.
 - Amount statistics are exact. Rounding errors used to leak into the scores.

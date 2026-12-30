@@ -110,6 +110,7 @@ class ShadowModel:
             "training": self.training,
             "training_events_collected": len(self._recent),
             "events_compared": len(self._pairs),
+            "events_needed": self.cfg.min_shadow_events,
             "can_promote": len(self._pairs) >= self.cfg.min_shadow_events,
         }
         if self._pairs:

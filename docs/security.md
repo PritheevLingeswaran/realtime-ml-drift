@@ -10,7 +10,7 @@
 | Floods | Limit per client address (`api.max_requests_per_minute_per_ip`). |
 | Bad values | Infinite, oversized or far-future values are rejected before they can damage window state. |
 | Memory growth | Caps on entities, events per entity, remembered ids and remembered clients. |
-| Other websites | Cross-origin requests are off unless `api.cors_allowed_origins` lists the origin. |
+| Other websites | Cross-origin requests are off unless `api.cors_allowed_origins` lists the origin. The dashboard loads nothing from other websites, and a content security policy makes sure of it. |
 | Vulnerable packages | Versions and hashes are pinned in `requirements.lock`, and CI runs `pip-audit` on it. |
 | Snapshot tampering | Snapshots are plain JSON. No pickle is loaded, so a changed file cannot run code. |
 | Teaching the model wrong things | Whoever sends feedback decides what the next fraud model learns. So `POST /feedback` needs the admin key, is written to the audit log, and a new model is used only after someone approves it. |
@@ -28,7 +28,6 @@
 - One shared key per role gives no per-user permissions. `x-admin-actor` is written to the audit log
   but is not verified.
 - The dashboard keeps the keys in the browser tab until it is closed.
-- The dashboard loads fonts and Chart.js from public CDNs.
 
 ## Not logged
 
