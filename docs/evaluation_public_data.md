@@ -11,6 +11,7 @@ PYTHONPATH=. python scripts/evaluate_public_data.py retail --inject
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --unknown-kinds
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --reported 0.4
 PYTHONPATH=. python scripts/evaluate_real_fraud.py
+PYTHONPATH=. python scripts/evaluate_machine.py
 ```
 
 Files are downloaded to `data/external` (not part of this repository) and checked against a known
@@ -21,6 +22,7 @@ hash. Raw results are in `artifacts/public_data`.
 | `cards` | 1 million card payments with fraud labels, **simulated** by Sparkov, a generator made by others. From a copy of Kaggle `kartik2112/fraud-detection` | Fraud alerts and drift |
 | `ulb` | 284,807 **real** European card payments over two days in 2013, from Université Libre de Bruxelles. No card ids. 492 are fraud | [Real fraud](#real-fraud), and false drift alarms on amounts |
 | `retail` | 36,975 **real** orders of a British online shop over two years, without guests and cancellations. [UCI Online Retail II](https://doi.org/10.24432/C5CG6D) by Daqing Chen, CC BY 4.0 | False drift alarms |
+| `metro` | 1.5 million **real** sensor readings of one compressor on a metro train in Porto, February to August 2020, with four reported air leaks. [UCI MetroPT-3](https://archive.ics.uci.edu/dataset/791/metropt+3+dataset), CC BY 4.0 | [A machine](#a-machine) |
 
 There is no result for real fraud *with card ids*. The best public dataset for that, IEEE-CIS, needs a
 Kaggle login and acceptance of its rules.
@@ -119,6 +121,34 @@ What this shows:
 
 What it does not show: whether *this service's* features about a card's history are good enough for real
 fraud. That needs real data with card ids. Two days in 2013 also say nothing about how fast fraud changes.
+
+## A machine
+
+Does the same service work for something that is not a payment? `configs/use_cases/air_compressor.yaml`
+describes the sensors, and nothing else was changed: the model settings are the ones chosen for payments.
+One reading per minute was used. The models learned from everything before 15 May, which includes one air
+leak (1,443 readings). They were tested once on the 15 weeks after it, with three more leaks. Both flag the
+same number of readings, 3%:
+
+| 15 May to 31 August, 124,602 readings | Anomaly model | Learned model |
+| --- | --- | --- |
+| Precision: flagged readings that belong to a leak | 4% | 70% |
+| Recall: readings during a leak that are flagged | 4% | 77% |
+| Average precision | 0.07 | 0.74 |
+| Days per week with a false alert | 6.5 | 0.1 |
+| Leak of 29 May, 6 hours | | first alert after 30 minutes |
+| Leak of 5 June, 2 days | | first alert after 51 minutes |
+| Leak of 15 July, 4 hours | | **missed**, no reading flagged |
+
+The anomaly model flags something almost every day, so its hits during a leak mean nothing.
+
+- All four problems are air leaks. A failure of another kind would be new to the model.
+- This is one machine. It says nothing about learning from one machine for another.
+- "Within an hour" counts from the start that the operator reported, which may be later than the real one.
+
+**The drift alarm was no use here.** In February and March, two months without a failure, it was on for 67% to
+93% of the time with the three settings tried. One machine wanders with load, weather and wear, and there are no
+others to even that out. So it is off for this use case.
 
 ## Drift alarms
 
