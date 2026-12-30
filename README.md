@@ -133,7 +133,20 @@ changes once people report fraud and a model learns from it. Same months, about 
 | Recall | 55% | 95% |
 | Defrauded cards reached | 208 of 230 | 229 of 230 |
 
-The data is simulated and its fraud looks the same all year, so expect less in real life. Comparing each hour
+This data is simulated and its fraud looks the same all year, so expect less in real life.
+
+**On real fraud.** 284,807 real European card payments, learned from day one and tested on day two. They have no
+card ids, so the bank's own features replace the card history this service would use. Frauds found when 1%
+of payments are flagged:
+
+| Inputs | Anomaly model | Fraud model |
+| --- | ---: | ---: |
+| With the bank's features | 51% | 86% |
+| Amount and hour only | 2% | 8% |
+
+Learning from reported fraud works on real fraud too, but only with good inputs.
+
+**Drift alarms.** On the simulated payments, comparing each hour
 with the same hour in the past cut drift alarms from 187 to 5, all in the Christmas season.
 [`docs/evaluation_public_data.md`](docs/evaluation_public_data.md) has the details, tests on real
 payments and orders, and what this does not show.
@@ -303,7 +316,12 @@ wrong reports on purpose. So it scores silently first, and one call goes back to
 **How do you know the 95% is not just luck or a leak?**
 The model learned from January to September and was tested on October to March. All settings were chosen on
 the first months, and the code was committed before the test, which was run once. Payments are scored in
-their real order, using only what was known at that moment. It is still simulated data, see [Limits](#limits).
+their real order, using only what was known at that moment. It is still simulated data.
+
+**Did you test on real fraud?**
+Yes, on real European card payments. With the bank's features, the fraud model found 86% and the anomaly model
+51%, both flagging 1% of payments. With only amount and hour it found 8%. So the learning works, and the
+inputs matter more than the model.
 
 **What happens when a new kind of fraud appears?**
 The fraud model gets weaker: it found 53% to 93% of the fraud in categories it had never seen fraud from,
@@ -344,8 +362,8 @@ a fraction of a millisecond, and need no GPU.
 
 ## Limits
 
-- **No test on real fraud with card ids.** The labelled payments are simulated, and their fraud looks the
-  same all year. Expect less in real life. The best public dataset, IEEE-CIS, needs a Kaggle login.
+- **The card history features are untested on real fraud.** The real data has no card ids. The best public
+  dataset that has them, IEEE-CIS, needs a Kaggle login.
 - **One instance per stream.** A restart is a short outage.
 - **Reports are trusted.** The model learns wrong things from wrong reports. That is why sending them needs
   the admin key.
