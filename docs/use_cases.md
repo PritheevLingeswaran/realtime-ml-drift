@@ -10,6 +10,7 @@ about is described in one small file. No code has to change.
 | `logins` | A login attempt | A user | Invented logins only |
 | `machines` | A sensor reading | A machine | See `air_compressor` |
 | `air_compressor` | A sensor reading | A compressor on a metro train | Seven months of real readings with four real air leaks |
+| `wikipedia` | An edit of an article | An editor | Real edits, live or from the last days |
 
 Results are in [`evaluation_public_data.md`](evaluation_public_data.md).
 
@@ -21,6 +22,27 @@ USE_CASE=logins PYTHONPATH=. python scripts/run_all.py --config configs/demo.yam
 
 Open http://localhost:8000. With Docker: `USE_CASE=logins docker compose up --build`. The events of this
 demo are invented from the examples in the file. You can also write `use_case: logins` in your config.
+
+## Watch something real, live
+
+```bash
+PYTHONPATH=. python scripts/run_all.py --config configs/live_wikipedia.yaml
+```
+
+This follows English Wikipedia while people edit it, about 40 edits a minute, usually one or two seconds
+after they happened. It needs internet access and no account. Open http://localhost:8000.
+
+1. It starts six hours in the past and catches up in about three minutes, so that there is something to learn from.
+2. When an editor undoes an edit, the stream says so, and the service notes the edit as a problem. Nobody has
+   to click anything. After catching up there are usually a few hundred of them.
+3. Press **Train on reports**, wait until both models have scored 500 edits (a quarter of an hour), and press
+   **Use version 2**. From then on it flags edits that are likely to be undone.
+4. Every alert has a link to the edit, so you can judge for yourself.
+
+- **Undone is not the same as bad.** Editors also disagree, and good edits get undone.
+- Editors are shown as a short code and not by name. The link does lead to the public page with their name.
+- If you read a lot or run it for long, Wikimedia asks for a contact: set `streaming.wikipedia.user_agent`.
+- Anyone can undo an edit, so anyone can influence what the model learns. A person still approves each model.
 
 ## Describe your own
 
