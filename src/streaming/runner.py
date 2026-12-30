@@ -36,6 +36,7 @@ from src.streaming.state_store import (
     build_snapshot_payload,
     restore_snapshot_payload,
 )
+from src.streaming.wikipedia_source import Report, WikipediaConfig, WikipediaSource
 from src.utils.config import load_config
 from src.utils.config_schema import (
     NO_EXAMPLES,
@@ -112,7 +113,7 @@ class QueueItem:
     on_failure: Callable[[str], Awaitable[None]] | None = None
 
 
-def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
+def _build_source(config: dict[str, Any], report: Report | None = None) -> tuple[Any, bool]:
     from src.streaming.sources import (
         DriftScenario,
         JSONLReplaySource,
@@ -152,6 +153,15 @@ def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
             event_model=UseCase.model_validate(config["events"]).event_model(),
         )
         return src, False
+
+    if scfg["source"] == "wikipedia":
+
+        async def nobody(labels: dict[str, bool]) -> list[str]:
+            return []
+
+        cfg = WikipediaConfig(**scfg.get("wikipedia", {}))
+        event_model = UseCase.model_validate(config["events"]).event_model()
+        return WikipediaSource(cfg, event_model, report or nobody), False
 
     if scfg["source"] == "kafka":
         from src.streaming.kafka_source import KafkaConfig, KafkaEventSource
@@ -559,6 +569,29 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
     m.MODEL_READY.set(0.0)
     m.MODEL_VERSION.set(models.live_version)
     return state
+
+
+async def save_feedback(
+    state: ServiceState, labels: dict[str, bool], actor: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Save which events were a problem. Returns the events found, and the ids that are unknown."""
+    state.feedback.flush()
+    found, unknown = await asyncio.to_thread(state.feedback.label, labels, actor)
+    for label in found:
+        if label["is_new"]:
+            m.FEEDBACK_TOTAL.labels(
+                is_fraud=str(label["is_fraud"]).lower(), was_flagged=str(label["was_flagged"]).lower()
+            ).inc()
+    state.logger.info(
+        "admin_action",
+        audit_type="admin",
+        action="feedback",
+        actor=actor,
+        saved=len(found),
+        frauds=sum(label["is_fraud"] for label in found),
+        unknown=len(unknown),
+    )
+    return found, unknown
 
 
 async def train_shadow_model(
@@ -1093,7 +1126,12 @@ async def run_stream_forever(
         started = time.monotonic()
         state.runtime.stream_status = "starting"
         try:
-            source, is_kafka = _build_source(state.config)
+
+            async def report(labels: dict[str, bool]) -> list[str]:
+                _, unknown = await save_feedback(state, labels, actor="stream")
+                return unknown
+
+            source, is_kafka = _build_source(state.config, report)
             await process_source_with_backpressure(state, source, is_kafka=is_kafka)
             state.runtime.stream_status = "finished"
             state.logger.info("stream_finished")

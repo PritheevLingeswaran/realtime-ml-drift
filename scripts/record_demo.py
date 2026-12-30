@@ -1,13 +1,15 @@
 """Record the service for the public copy of the dashboard, which has no service behind it.
 
-    PYTHONPATH=. python scripts/record_demo.py            # or only one: payments, logins, machines
+    PYTHONPATH=. python scripts/record_demo.py            # or only some of them
 
 The real service scores the events of each use case, and all figures in a recording are its own
-answers. In each one, problems are reported right away, a model that learned from the reports takes
-over, and later something changes. Where the events come from:
+answers. In each one, problems are reported right away and a model that learned from the reports takes
+over. In all but the last, something changes later. Where the events come from:
 - payments: simulated by others, see docs/evaluation_public_data.md
 - logins: invented here, see invent_logins
 - machines: real sensor data of a metro compressor with a real air leak, see evaluate_machine.py
+- wikipedia: real edits, collected by evaluate_wikipedia.py. Names are left out and figures about
+  editors are rounded, so that the recording points at nobody. Without that file, this one is left out
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ from fastapi.testclient import TestClient
 
 from scripts import evaluate_machine
 from scripts.evaluate_public_data import fetch, load_cards
+from scripts.evaluate_wikipedia import DATA as WIKIPEDIA_DATA
+from scripts.evaluate_wikipedia import load as load_wikipedia
 from src.api.app import create_app
 from src.schemas.event_schema import BaseEvent
 from src.schemas.use_case import UseCase
@@ -121,6 +125,22 @@ def machines(case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
     return [x for x in events if x[0].ts < start], [x for x in events if x[0].ts >= start]
 
 
+def wikipedia(case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
+    editors: dict[str, str] = {}
+    events = []
+    for n, (e, undone) in enumerate(load_wikipedia(WIKIPEDIA_DATA, case)):
+        renamed = {
+            "event_id": f"edit-{n}",
+            "entity_id": editors.setdefault(e.entity_id, f"editor {len(editors) + 1}"),
+            # Someone with 7,006,402 edits would be easy to find.
+            "edits_before": min(100_000.0, float(f"{e.edits_before:.1g}")),
+            "account_age": float(f"{e.account_age:.1g}"),
+        }
+        events.append((e.model_copy(update=renamed), undone))
+    shown = 150 * FRAMES
+    return events[:-shown], events[-shown:]
+
+
 STORIES = {
     "payments": Story(
         about=INTRO + "The card payments are simulated, and frauds are reported from the labels in that data. "
@@ -142,6 +162,12 @@ STORIES = {
         events=machines,
         settings={"feature_engineering": {"window_seconds": 3600}},
         accept_current=True,
+    ),
+    "wikipedia": Story(
+        about=INTRO + "The edits are real, from English Wikipedia on 30 December 2026, without names. Partway "
+        "through, a model takes over that learned from edits which other editors undid.",
+        use_case="wikipedia",
+        events=wikipedia,
     ),
 }
 
@@ -212,7 +238,7 @@ def record(name: str) -> dict[str, Any]:
                     "quality": recorder.get("/feedback/quality?days=3650"),
                 }
             )
-        described = {**recorder.get("/use_case"), "name": name}
+        described = {**recorder.get("/use_case"), "name": name, "link": None}
     return {"about": story.about, "use_case": described, "seconds_per_frame": SECONDS_PER_FRAME, "frames": frames}
 
 
@@ -222,7 +248,8 @@ def main() -> None:
     p.add_argument("--out", type=Path, default=Path("frontend/demo"))
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    for name in args.names or STORIES:
+    everything = [n for n in STORIES if n != "wikipedia" or WIKIPEDIA_DATA.exists()]
+    for name in args.names or everything:
         path = args.out / f"{name}.json"
         text = json.dumps(record(name), separators=(",", ":"), ensure_ascii=False)
         path.write_text(text + "\n", encoding="utf-8")

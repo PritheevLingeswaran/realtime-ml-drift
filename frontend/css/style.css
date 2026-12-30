@@ -142,6 +142,7 @@ figcaption span { color: var(--soft); }
 .pair .track { display: flex; align-items: center; gap: 9px; font-variant-numeric: tabular-nums; }
 .pair i { display: block; height: 14px; min-width: 3px; border-radius: 0 4px 4px 0; background: var(--usual); }
 .pair i.this { background: var(--alarm); }
+.look { margin-bottom: 18px; font-weight: 600; }
 .answer { margin-top: auto; padding-top: 18px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .answer p { flex: 1 1 100%; color: var(--soft); font-size: 15px; }
 .answer .done { color: var(--good-text); font-weight: 600; }
@@ -220,7 +221,7 @@ dialog .actions { justify-content: flex-end; }
   .status .solid { width: 100%; }
   .steps, .small-charts { grid-template-columns: minmax(0, 1fr); }
   .notice { flex-direction: column; align-items: stretch; }
-  .notice .choice button { flex: 1; padding-inline: 8px; }
+  .notice .choice { display: grid; grid-template-columns: 1fr 1fr; }
   .search, .search input { width: 100%; }
   .bars { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bars .name { grid-column: 1 / -1; margin-top: 8px; }

@@ -72,7 +72,9 @@ def test_recording_has_the_figures_of_the_current_service(path: Path, tmp_path: 
     assert recording["use_case"]["name"] == path.stem
     kinds = [f["state"]["model_kind"] for f in recording["frames"]]
     assert (kinds[0], kinds[-1]) == ("anomaly", "fraud")
-    assert any(f["state"]["drift_active"] for f in recording["frames"])
+    # Nothing was arranged to change in the real edits.
+    if path.stem != "wikipedia":
+        assert any(f["state"]["drift_active"] for f in recording["frames"])
     assert "recording" in recording["about"]
 
 

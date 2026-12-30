@@ -6,7 +6,7 @@ This is a streaming-first real-time ML system. There is no batch pipeline assump
 
 ```mermaid
 flowchart LR
-  A[Streaming Source\n(synthetic | replay | Kafka)] --> Q[Bounded Ingestion Queue\n(backpressure by default)]
+  A[Streaming Source\n(synthetic | replay | Kafka | Wikipedia)] --> Q[Bounded Ingestion Queue\n(backpressure by default)]
   Q --> B[Validation + Schema\n(Pydantic)]
   B --> C[Online Feature Engineering\n(per-entity bounded window + incremental aggregates)]
   C --> D[Model Scoring\n(IsolationForest/ZScore, or fraud model)]
