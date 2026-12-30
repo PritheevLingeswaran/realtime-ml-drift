@@ -13,7 +13,8 @@ by describing them in one small file.
 
 ![The dashboard watching payments, then logins, then a machine](docs/images/dashboard.gif)
 
-*Recordings of the service with simulated payments, invented logins and real machine readings, sped up. A model
+*Recordings of the service with simulated payments, invented logins, real machine readings and real Wikipedia
+edits, sped up. A model
 that learned from reports takes over, and later the service notices a change.
 [Open it in your browser](https://realtime-ml-drift.vercel.app).*
 
@@ -43,6 +44,13 @@ from one air leak found two of the three later ones within an hour.
 ![Alerts with reasons, and buttons to mark them as fraud or not fraud](docs/images/alerts.png)
 
 ![Learning from answers: report, train, compare, switch, and how good each model was](docs/images/learning.png)
+
+**Watch something real, live.** With one command it follows English Wikipedia while people edit it, usually one or two
+seconds behind. When editors undo an edit, it learns from that by itself. Of the edits it was most sure about (1%),
+46% really were undone later, against 27% for the simple rule "newest editors first".
+[How to run it](docs/use_cases.md#watch-something-real-live).
+
+![Flagged edits of Wikipedia with the reasons](docs/images/wikipedia.png)
 
 **More:** [Results](#results) · [Questions and answers](#questions-and-answers) ·
 [Bugs worth telling](#bugs-worth-telling) · [Limits](#limits) · [How to run](#how-to-run)
@@ -174,6 +182,17 @@ four air leaks reported by its operator. The models learned until mid-May, which
 | Later leaks found | flags almost every day, so no use | 2 of 3, each within an hour |
 
 It missed the last and shortest leak completely.
+
+**On live Wikipedia.** Learned from one day of real edits and the ones undone in it, tested on the next nine hours
+(30,761 edits, 2.6% undone later):
+
+| Flagging 1% of the edits | Anomaly model | Newest editors first | Learned model |
+| --- | ---: | ---: | ---: |
+| Flagged edits that were undone later | 2% | 27% | 46% |
+| Undone edits that were flagged | 1% | 10% | 18% |
+
+Most undone edits are missed: without reading the text, many look like any other. Looking only for the unusual is
+no better than guessing here.
 
 **On our own synthetic drift**, 20 streams per type that were not used for choosing settings:
 
@@ -369,6 +388,10 @@ missing. Payments that arrive twice are counted once, as long as their id is rem
 **Can it run on several machines?**
 Not on the same stream, because recent history is in memory. Traffic can be split by account, with one
 instance for each part. Sharing the history, for example in Redis, would be the next step.
+
+**Does it work with live data?**
+Yes. It follows the public stream of Wikipedia edits as they happen. For a company, events would come through
+the API or Kafka in the same way.
 
 **Is it only for payments?**
 No. Payments are the use case with the most tests. Logins and machines come with it, and other events need one
