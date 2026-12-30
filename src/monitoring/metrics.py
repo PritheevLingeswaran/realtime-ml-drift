@@ -41,6 +41,9 @@ ERRORS_TOTAL.labels(component="feature").inc(0)
 ERRORS_TOTAL.labels(component="model").inc(0)
 ERRORS_TOTAL.labels(component="drift").inc(0)
 ERRORS_TOTAL.labels(component="api").inc(0)
+ERRORS_TOTAL.labels(component="alert_sink").inc(0)
+ERRORS_TOTAL.labels(component="snapshot").inc(0)
+ERRORS_TOTAL.labels(component="kafka_commit").inc(0)
 DUPLICATE_EVENTS_TOTAL.labels(source="stream").inc(0)
 DUPLICATE_EVENTS_TOTAL.labels(source="api").inc(0)
 QUEUE_OVERFLOW_TOTAL.labels(policy="drop").inc(0)
@@ -48,6 +51,18 @@ QUEUE_OVERFLOW_TOTAL.labels(policy="backpressure").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="freeze_adaptation", result="success").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="unfreeze_adaptation", result="success").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="refresh_reference", result="success").inc(0)
+
+# ----------------------------
+# Service health
+# ----------------------------
+
+STREAM_UP = Gauge("stream_up", "1 if the background stream is running, else 0")
+STREAM_RESTARTS_TOTAL = Counter("stream_restarts_total", "Times the background stream failed and was restarted")
+MODEL_READY = Gauge("model_ready", "1 if the model is fitted, else 0")
+TRACKED_ENTITIES = Gauge("tracked_entities", "Entities currently held in the feature store")
+LAST_SNAPSHOT_TIMESTAMP = Gauge("last_snapshot_timestamp_seconds", "Unix time of the last saved snapshot")
+REJECTED_EVENTS_TOTAL = Counter("rejected_events_total", "Events refused before processing", ["reason"])
+REJECTED_EVENTS_TOTAL.labels(reason="future_timestamp").inc(0)
 
 # ----------------------------
 # Latency
@@ -110,13 +125,13 @@ PROCESSING_LAG_HISTOGRAM = Histogram(
 MAX_PROCESSING_LAG_SECONDS = Gauge("max_processing_lag_seconds", "Max processing lag seen in current process")
 
 # Kafka/Redpanda operational metrics (optional path).
-CONSUMER_LAG = Gauge("consumer_lag", "Approximate consumer lag", ["topic", "partition"])
+CONSUMER_LAG = Gauge("consumer_lag", "Messages in the partition not yet processed", ["topic", "partition"])
 COMMIT_LATENCY_SECONDS = Histogram(
     "commit_latency_seconds",
     "Broker commit latency seconds",
     buckets=(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5),
 )
-DLQ_COUNT = Counter("dlq_count_total", "Malformed events sent to DLQ")
+DLQ_COUNT = Counter("dlq_count_total", "Events sent to the dead letter topic")
 DESERIALIZE_ERRORS_TOTAL = Counter(
     "deserialize_errors_total",
     "Kafka/replay deserialize errors",

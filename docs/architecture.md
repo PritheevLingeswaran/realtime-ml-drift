@@ -23,13 +23,15 @@ flowchart LR
 
 ## Key design choices (production-like)
 
-- **Bounded state:** per-entity deque + capped window avoids unbounded memory.
+- **Bounded state:** capped events per entity, idle entities are forgotten, and the number of entities is capped.
 - **Backpressure-first ingestion:** bounded queue blocks producers by default to avoid silent drops.
 - **Explicit overload policy:** `streaming.ingestion.overload_policy=backpressure` is the default; `drop` is opt-in, metered, alerted, and audited.
 - **Idempotent processing:** duplicate `event_id` is skipped so windows/alerts are not double-mutated.
 - **Restart-safe idempotency:** snapshot persists recent `event_id` dedupe state so a replay immediately after restart still suppresses duplicates.
 - **Deterministic replay:** JSONL stream with stable event IDs makes debugging reproducible.
-- **Durable restart:** threshold/drift/feature/scorer/alerts/runtime snapshot is restored on startup with schema-version validation.
+- **Durable restart:** the snapshot is restored on startup. The model is refitted from its saved training rows with the same seed, which gives identical scores. A snapshot that does not fit the config is set aside.
+- **Self-healing stream:** a failed source is restarted with growing waits, and readiness shows it.
+- **Dead letter topic:** a record that cannot be processed is set aside, so it never blocks its partition.
 - **No blind retraining:** retraining is an explicit decision, not automated.
 - **Guarded adaptation:** threshold tuning pauses during drift and respects cooldown/step limits.
 - **Circuit breaker:** high processing lag freezes adaptation and emits critical operational alert.

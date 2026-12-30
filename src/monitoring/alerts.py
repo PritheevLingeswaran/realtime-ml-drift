@@ -4,6 +4,9 @@ import os
 from collections import deque
 from dataclasses import dataclass
 
+import structlog
+
+from src.monitoring import metrics as m
 from src.schemas.alert_schema import Alert
 
 
@@ -14,13 +17,13 @@ class AlertStore:
     max_size: int
     sink_path: str | None = None
     dedupe_size: int = 50000
+    # The file is rotated to <sink_path>.1 at this size, so it cannot fill the disk.
+    max_sink_bytes: int = 50_000_000
 
     def __post_init__(self) -> None:
         self._buf: deque[Alert] = deque(maxlen=self.max_size)
         self._seen_ids: deque[str] = deque(maxlen=self.dedupe_size)
         self._seen_set: set[str] = set()
-        if self.sink_path:
-            os.makedirs(os.path.dirname(self.sink_path), exist_ok=True)
 
     def add(self, alert: Alert) -> None:
         # Why: at-least-once processing may replay events; alert_id dedupe keeps emission idempotent.
@@ -33,9 +36,19 @@ class AlertStore:
         self._seen_set.add(alert.alert_id)
         self._buf.appendleft(alert)  # newest first
         if self.sink_path:
-            with open(self.sink_path, "a", encoding="utf-8") as f:
-                f.write(alert.model_dump_json())
-                f.write("\n")
+            try:
+                self._append_to_sink(self.sink_path, alert.model_dump_json() + "\n")
+            except OSError as ex:
+                # Why: a full disk must not stop scoring. The alert is still in memory and metrics.
+                m.ERRORS_TOTAL.labels(component="alert_sink").inc()
+                structlog.get_logger().error("alert_sink_write_failed", error=str(ex))
+
+    def _append_to_sink(self, path: str, line: str) -> None:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) >= self.max_sink_bytes:
+            os.replace(path, f"{path}.1")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line)
 
     def list(self, limit: int = 200) -> list[Alert]:
         out = []

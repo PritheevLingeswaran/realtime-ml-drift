@@ -82,8 +82,9 @@ def run_stream(
     feats_ready, rows = [], []
     for i, e in enumerate(events):
         feats = state.featurizer.ingest_and_featurize(e)
-        if not state.scorer.ready:
-            if not _in_burn_in(state, e):
+        burn_in = _in_burn_in(state, e)
+        if burn_in or not state.scorer.ready:
+            if not burn_in:
                 state.scorer.warmup_update(feats)
             continue
         feats_ready.append(feats)

@@ -1,15 +1,29 @@
+# Needs RTML_ADMIN_API_KEY and RTML_API_KEY. The service refuses to start without them.
 app:
   env: prod
 
 streaming:
+  # Starts only if api.start_background_stream (or START_BACKGROUND_STREAM) is true.
+  # Set KAFKA_BOOTSTRAP_SERVERS too. Otherwise events arrive through POST /score.
+  source: kafka
+  # The next three are used by the synthetic test source and evaluation scripts only.
   event_rate_per_sec: 250
   entity_cardinality: 50000
   drift:
-    # Synthetic source only. Burn-in, warm-up and reference take about 78500 events at this rate.
+    # Burn-in, warm-up and reference take about 78500 events at this rate.
     drift_start_event: 100000
+  micro_batch:
+    # Scoring 128 events together costs about a tenth as much per event.
+    enabled: true
 
 monitoring:
   log_level: INFO
 
 api:
-  start_background_stream: true
+  start_background_stream: false
+  # Callers are usually backend services that send many events from one address.
+  max_requests_per_minute_per_ip: 60000
+
+security:
+  admin_api_key: ""
+  require_api_key: true

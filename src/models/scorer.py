@@ -29,6 +29,8 @@ class ModelScorer:
 
         self.normalizer = ScoreNormalizer()
         self._warm_X: list[np.ndarray] = []
+        # Kept so that a snapshot can rebuild the exact same model without unpickling anything.
+        self._train_X: np.ndarray | None = None
         self._ready = False
 
     @property
@@ -57,6 +59,7 @@ class ModelScorer:
                 raw = -raw
 
             self.normalizer.fit(raw)
+            self._train_X = x
             self._ready = True
             self._warm_X.clear()
 
@@ -86,21 +89,36 @@ class ModelScorer:
 
     def snapshot_state(self) -> dict[str, object]:
         mean, std = self.normalizer.state()
-        return {
+        state: dict[str, object] = {
             "ready": bool(self._ready),
             "normalizer_mean": float(mean),
             "normalizer_std": float(std),
-            "warm_count": int(len(self._warm_X)),
+            "warm_x": [row.tolist() for row in self._warm_X],
+            "train_x": self._train_X.tolist() if self._train_X is not None else None,
         }
+        if isinstance(self.model, ZScoreModel):
+            state["zscore"] = [self.model.mean_, self.model.var_, self.model.n_]
+        return state
 
     def load_snapshot_state(self, state: dict[str, object]) -> None:
-        restored_ready = bool(state.get("ready", False))
-        # Why: IsolationForest internals are not serialized in snapshots.
-        # We must avoid claiming readiness with an unfitted estimator.
-        self._ready = restored_ready if self.model_type != "isolation_forest" else False
         self.normalizer.load_state(
-            float(state.get("normalizer_mean", 0.0)),
-            float(state.get("normalizer_std", 1.0)),
+            float(state.get("normalizer_mean", 0.0)),  # type: ignore[arg-type]
+            float(state.get("normalizer_std", 1.0)),  # type: ignore[arg-type]
         )
-        # Why: warmup vectors are intentionally not restored to keep snapshot compact and stable.
-        self._warm_X.clear()
+        self._warm_X = [np.asarray(row, dtype=float) for row in state.get("warm_x") or []]  # type: ignore[attr-defined]
+        train_x = state.get("train_x")
+        self._train_X = np.asarray(train_x, dtype=float) if train_x is not None else None
+
+        # The model must be the one the drift reference was built with. A model trained on other
+        # data gives different scores, which would look like drift after every restart.
+        ready = bool(state.get("ready", False))
+        if isinstance(self.model, ZScoreModel):
+            if "zscore" in state:
+                mean, var, n = state["zscore"]  # type: ignore[misc]
+                self.model.mean_, self.model.var_, self.model.n_ = float(mean), float(var), int(n)
+        elif ready and self._train_X is not None:
+            # Same data and random_state give the same forest.
+            self.model.fit(self._train_X)
+        else:
+            ready = False
+        self._ready = ready

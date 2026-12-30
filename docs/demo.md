@@ -16,7 +16,8 @@ Open http://localhost:3000. The dashboard loads without a login.
 | a few seconds later | The raw `amount` checks fire and the status turns to `DRIFT` |
 | about 4:00 | The slower window-feature score crosses its limit too |
 
-Prometheus is at http://localhost:9090. To run another config: `RTML_CONFIG=configs/dev.yaml docker compose up`.
+Prometheus is at http://localhost:9090. Its Alerts page shows `DriftDetected` about a minute after the
+status changes. To run another config: `RTML_CONFIG=configs/dev.yaml docker compose up`.
 Kafka is optional: `docker compose --profile kafka up`.
 
 ## Detection results by drift type
@@ -30,7 +31,7 @@ Settings were chosen on seeds 1 to 5. These results are for seeds 101 to 120, sa
 
 | Drift type | Detected before | Detected now | Recall before | Recall now | Median delay before | Median delay now |
 | --- | --- | --- | --- | --- | --- | --- |
-| Amounts double | 20 of 20 | 20 of 20 | 0.41 | 0.94 | 3700 events | 500 events |
+| Amounts double | 20 of 20 | 20 of 20 | 0.43 | 0.94 | 3500 events | 500 events |
 | 3% of amounts spike 12x | 0 of 20 | 20 of 20 | 0.00 | 0.85 | never | 900 events |
 | New categories (19% of traffic) | 0 of 20 | 20 of 20 | 0.00 | 0.94 | never | 500 events |
 

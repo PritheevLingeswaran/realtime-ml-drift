@@ -1,96 +1,110 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hmac
 import os
 import time
-from collections import defaultdict, deque
+from collections.abc import AsyncIterator
 
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import FileResponse, Response
 
+from src.api.middleware import RateLimiter, RequestLimitsMiddleware
 from src.monitoring import metrics as m
 from src.schemas.event_schema import Event
-from src.streaming.runner import ServiceState, _build_source, build_state, process_event, state_view
+from src.streaming.runner import (
+    ServiceState,
+    build_state,
+    is_from_the_future,
+    process_event,
+    run_stream_forever,
+    save_final_snapshot,
+    state_view,
+)
+from src.utils.config_schema import admin_api_key, check_production_safety, client_api_key
 
 
-class _RateLimiter:
-    def __init__(self, rpm_limit: int) -> None:
-        self.rpm_limit = max(1, int(rpm_limit))
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
-
-    def allow(self, key: str, now: float) -> bool:
-        q = self._hits[key]
-        cutoff = now - 60.0
-        while q and q[0] < cutoff:
-            q.popleft()
-        if len(q) >= self.rpm_limit:
-            return False
-        q.append(now)
-        return True
+def _matches(given: str | None, expected: str) -> bool:
+    # Constant-time comparison, so response times do not reveal the key.
+    return bool(expected) and hmac.compare_digest((given or "").encode(), expected.encode())
 
 
 def _require_admin_key(state: ServiceState, api_key: str | None) -> None:
-    expected = str(os.getenv("RTML_ADMIN_API_KEY") or state.config.get("security", {}).get("admin_api_key", ""))
+    expected = admin_api_key(state.config)
     if not expected:
         raise HTTPException(status_code=503, detail="admin_api_key_not_configured")
-    if api_key != expected:
+    if not _matches(api_key, expected):
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
 def create_app(config_path: str | None = None) -> FastAPI:
     state = build_state(config_path=config_path)
+    check_production_safety(state.config)
+    api_cfg = state.config["api"]
+    require_key = bool(state.config["security"].get("require_api_key", False))
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        task: asyncio.Task[None] | None = None
+        if bool(api_cfg.get("start_background_stream", False)):
+            task = asyncio.create_task(run_stream_forever(state))
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            save_final_snapshot(state)
 
     app = FastAPI(
         title="realtime-ml-drift",
         version="0.1.0",
-        default_response_class=ORJSONResponse,
+        lifespan=lifespan,
+        # The API description is only useful to someone who can call the API.
+        openapi_url=None if require_key else "/openapi.json",
     )
-
-    # CORS middleware for frontend dashboard
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
     app.state.service = state  # type: ignore[attr-defined]
 
-    api_cfg = state.config.get("api", {})
-    max_body_bytes = int(api_cfg.get("max_request_bytes", 131072))
-    rpm_limit = int(api_cfg.get("max_requests_per_minute_per_ip", 1200))
-    limiter = _RateLimiter(rpm_limit=rpm_limit)
+    app.add_middleware(
+        RequestLimitsMiddleware,
+        limiter=RateLimiter(int(api_cfg.get("max_requests_per_minute_per_ip", 1200))),
+        max_body_bytes=int(api_cfg.get("max_request_bytes", 131072)),
+    )
+    # The bundled dashboard is served from the same origin and needs no CORS.
+    origins = list(api_cfg.get("cors_allowed_origins", []))
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["content-type", "x-api-key", "x-admin-actor"],
+        )
 
-    @app.middleware("http")
-    async def _enforce_basic_limits(request: Request, call_next):  # type: ignore[no-untyped-def]
-        # Why: basic request guards prevent accidental memory amplification from oversized payloads.
-        clen = request.headers.get("content-length")
-        if clen is not None and int(clen) > max_body_bytes:
-            return ORJSONResponse({"detail": "request_too_large"}, status_code=413)
-        ip = request.client.host if request.client else "unknown"
-        if not limiter.allow(ip, time.time()):
-            m.ERRORS_TOTAL.labels(component="api").inc()
-            return ORJSONResponse({"detail": "rate_limited"}, status_code=429)
-        return await call_next(request)
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        # The default handler repeats the input, which fails for infinity and echoes user data.
+        errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]
+        return JSONResponse({"detail": errors}, status_code=422)
 
-    @app.on_event("startup")
-    async def _startup() -> None:
-        cfg = state.config
-        if bool(cfg["api"].get("start_background_stream", False)):
-            app.state.stream_task = asyncio.create_task(_bg_stream(state))  # type: ignore[attr-defined]
-            state.logger.info("bg_stream_started")
+    async def client_key(x_api_key: str | None = Header(default=None)) -> None:
+        if not require_key:
+            return
+        if _matches(x_api_key, client_api_key()) or _matches(x_api_key, admin_api_key(state.config)):
+            return
+        raise HTTPException(status_code=401, detail="unauthorized")
 
-    @app.on_event("shutdown")
-    async def _shutdown() -> None:
-        task = getattr(app.state, "stream_task", None)
-        if task:
-            task.cancel()
+    async def handle_event(e: Event) -> dict:
+        if is_from_the_future(state, e):
+            raise HTTPException(status_code=422, detail="ts_is_in_the_future_use_unix_seconds")
+        return await process_event(state, e, source="api", ingest_wall_ts=time.time())
 
     @app.get("/health")
     async def health() -> dict:
@@ -104,25 +118,48 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "last_snapshot_time": state.runtime.last_snapshot_unix,
         }
 
-    @app.get("/state")
+    @app.get("/health/live")
+    async def live() -> dict:
+        return {"status": "ok"}
+
+    @app.get("/health/ready")
+    async def ready() -> JSONResponse:
+        """503 while the configured stream is down.
+
+        Warm-up does not count as unready: the model warms up on traffic, so holding traffic
+        back would keep it cold forever.
+        """
+        stream_expected = bool(api_cfg.get("start_background_stream", False))
+        ok = not stream_expected or state.runtime.stream_status in ("running", "finished")
+        return JSONResponse(
+            {
+                "status": "ready" if ok else "not_ready",
+                "stream_status": state.runtime.stream_status,
+                "model_ready": bool(state.scorer.ready),
+            },
+            status_code=200 if ok else 503,
+        )
+
+    @app.get("/state", dependencies=[Depends(client_key)])
     async def get_state() -> dict:
         return state_view(state)
 
-    @app.post("/score")
+    @app.post("/score", dependencies=[Depends(client_key)])
     async def score(e: Event) -> dict:
-        return await process_event(state, e, source="api", ingest_wall_ts=time.time())
+        return await handle_event(e)
 
-    @app.post("/predict")
+    @app.post("/predict", dependencies=[Depends(client_key)])
     async def predict(e: Event) -> dict:
-        return await process_event(state, e, source="api", ingest_wall_ts=time.time())
+        return await handle_event(e)
 
-    @app.post("/detect_drift")
+    @app.post("/detect_drift", dependencies=[Depends(client_key)])
     async def detect_drift(e: Event) -> dict:
-        out = await process_event(state, e, source="api", ingest_wall_ts=time.time())
+        out = await handle_event(e)
         return {
             "status": str(out.get("status", "unknown")),
             "event_id": str(out.get("event_id", "")),
             "drift_active": bool(out.get("drift_active", False)),
+            "drift_reasons": list(out.get("drift_reasons", [])),
             "is_anomaly": bool(out.get("is_anomaly", False)),
             "score": float(out.get("score", 0.0)),
             "threshold": float(out.get("threshold", 0.0)),
@@ -186,8 +223,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
         )
         return {"status": "ok", "reference_refreshed": True, "actor": actor, "reason": reason}
 
-    @app.get("/alerts")
-    async def alerts(limit: int = 200) -> list[dict]:
+    @app.get("/alerts", dependencies=[Depends(client_key)])
+    async def alerts(limit: int = Query(default=200, ge=1)) -> list[dict]:
         cfg_lim = int(state.config["api"].get("max_alerts_returned", 200))
         limit = min(int(limit), cfg_lim)
         return [a.model_dump() for a in state.alerts.list(limit=limit)]
@@ -208,21 +245,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
     return app
 
 
-async def _bg_stream(state: ServiceState) -> None:
-    src, is_kafka = _build_source(state.config)
-    state.logger.info("bg_stream_loop", source=state.config["streaming"]["source"])
-    from src.streaming.runner import process_source_with_backpressure
-
-    try:
-        await process_source_with_backpressure(state, src, is_kafka=is_kafka)
-    except Exception as ex:  # noqa: BLE001
-        state.logger.error("bg_stream_error", error=str(ex))
-
-
 def run_api(config_path: str | None = None) -> None:
     app = create_app(config_path=config_path)
     state: ServiceState = app.state.service  # type: ignore[attr-defined]
     host = str(state.config["api"]["host"])
     port = int(state.config["api"]["port"])
 
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    # State lives in memory, so this must stay one process. log_config=None keeps logs as JSON.
+    uvicorn.run(app, host=host, port=port, log_config=None, access_log=False)

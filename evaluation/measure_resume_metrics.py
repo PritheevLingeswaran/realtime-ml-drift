@@ -4,22 +4,20 @@ import argparse
 import asyncio
 import time
 
-import orjson
-
 from src.schemas.event_schema import Event
 from src.streaming.runner import build_state, process_event
 
 
 def parse_args():
     p = argparse.ArgumentParser()
-    p.add_argument("--config", default="configs/dev.yaml")
+    p.add_argument("--config", default="configs/replay.yaml")
     p.add_argument("--replay", default="data/raw/streams/dev_stream.jsonl")
     return p.parse_args()
 
 
 def main():
     args = parse_args()
-    state = build_state(args.config)
+    state = build_state(args.config, allow_restore=False)
 
     drift_start_ts = None
     drift_start_idx = None
@@ -35,7 +33,7 @@ def main():
 
     with asyncio.Runner() as runner, open(args.replay, "rb") as f:
         for idx, line in enumerate(f, start=1):
-            e = Event(**orjson.loads(line))
+            e = Event.model_validate_json(line)
             total += 1
 
             out = __run(runner, state, e)

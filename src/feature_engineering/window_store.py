@@ -1,18 +1,38 @@
 from __future__ import annotations
 
-from collections import defaultdict, deque
+import math
+from collections import OrderedDict, deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-
-import numpy as np
+from typing import Any, NamedTuple
 
 from src.schemas.event_schema import Event
+
+# Amounts are summed as whole millionths. Adding and removing floats leaves tiny errors behind,
+# so equal amounts would give a standard deviation of 3e-7 instead of 0. The model then learns
+# from that noise, and a restart changes scores.
+_SCALE = 1_000_000
 
 
 @dataclass
 class WindowConfig:
     window_seconds: int
     max_events_per_entity: int
+    max_entities: int = 200_000
+
+
+class WindowEvent(NamedTuple):
+    """The parts of an event that window features need. Keeps memory and snapshots small."""
+
+    event_id: str
+    ts: float
+    amount: float
+    merchant_id: str
+    country: str
+
+    @property
+    def units(self) -> int:
+        return round(self.amount * _SCALE)
 
 
 @dataclass
@@ -26,86 +46,86 @@ class _EntityStats:
     """
 
     max_events: int
-    events: deque[Event] = field(init=False)
-    sum_amount: float = 0.0
-    sumsq_amount: float = 0.0
+    events: deque[WindowEvent] = field(init=False)
+    sum_units: int = 0
+    sumsq_units: int = 0
     merchant_counts: dict[str, int] = field(default_factory=dict)
     country_counts: dict[str, int] = field(default_factory=dict)
-    last_event_ts: float | None = None
+    last_event_ts: float = 0.0
 
     def __post_init__(self) -> None:
         self.events = deque(maxlen=self.max_events)
+
+    def append(self, e: WindowEvent) -> None:
+        # Drop the oldest event by hand, so that the aggregates stay exact at capacity.
+        if len(self.events) == self.max_events:
+            self.pop_oldest()
+        self.events.append(e)
+        units = e.units
+        self.sum_units += units
+        self.sumsq_units += units * units
+        self.merchant_counts[e.merchant_id] = self.merchant_counts.get(e.merchant_id, 0) + 1
+        self.country_counts[e.country] = self.country_counts.get(e.country, 0) + 1
+        self.last_event_ts = max(self.last_event_ts, e.ts)
+
+    def pop_oldest(self) -> None:
+        e = self.events.popleft()
+        units = e.units
+        self.sum_units -= units
+        self.sumsq_units -= units * units
+        _decrement(self.merchant_counts, e.merchant_id)
+        _decrement(self.country_counts, e.country)
+
+
+def _decrement(counts: dict[str, int], key: str) -> None:
+    if counts.get(key, 0) <= 1:
+        counts.pop(key, None)
+    else:
+        counts[key] -= 1
 
 
 class EntityWindowStore:
     """Bounded per-entity event windows for streaming-safe features.
 
     Why this design:
-    - Bounded memory (max_events_per_entity)
+    - Bounded memory: max_events_per_entity, idle entities are dropped, and max_entities caps
+      the total if a flood of new entity ids arrives.
     - Time-based eviction (window_seconds)
     - No future leakage: only past events are present when computing features
     """
 
     def __init__(self, cfg: WindowConfig) -> None:
         self.cfg = cfg
-        self._entities: dict[str, _EntityStats] = defaultdict(
-            lambda: _EntityStats(max_events=cfg.max_events_per_entity)
-        )
+        # Ordered from least to most recently active, so idle entities are always at the front.
+        self._entities: OrderedDict[str, _EntityStats] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._entities)
 
     def add(self, e: Event) -> None:
-        st = self._entities[e.entity_id]
+        st = self._entities.get(e.entity_id)
+        if st is None:
+            st = self._entities[e.entity_id] = _EntityStats(self.cfg.max_events_per_entity)
+        else:
+            self._entities.move_to_end(e.entity_id)
 
-        # If deque is at capacity, remove the leftmost event before append so
-        # incremental aggregates remain exact with bounded memory.
-        if len(st.events) == st.events.maxlen and st.events:
-            self._remove_from_stats(st, st.events[0])
-            st.events.popleft()
-
-        st.events.append(e)
-        self._add_to_stats(st, e)
-        st.last_event_ts = e.ts
-        self._evict_old(e.entity_id, now_ts=e.ts)
-
-    def _evict_old(self, entity_id: str, now_ts: float) -> None:
-        st = self._entities[entity_id]
-        cutoff = now_ts - float(self.cfg.window_seconds)
+        st.append(WindowEvent(e.event_id, e.ts, e.amount, e.merchant_id, e.country))
+        cutoff = e.ts - float(self.cfg.window_seconds)
         while st.events and st.events[0].ts < cutoff:
-            old = st.events.popleft()
-            self._remove_from_stats(st, old)
+            st.pop_oldest()
+        self._evict_idle(cutoff)
 
-    def _add_to_stats(self, st: _EntityStats, e: Event) -> None:
-        amt = float(e.amount)
-        st.sum_amount += amt
-        st.sumsq_amount += amt * amt
-        st.merchant_counts[e.merchant_id] = st.merchant_counts.get(e.merchant_id, 0) + 1
-        st.country_counts[e.country] = st.country_counts.get(e.country, 0) + 1
+    def _evict_idle(self, cutoff: float) -> None:
+        """Forget entities whose whole window has expired. They cannot affect any feature."""
+        while self._entities:
+            entity_id, st = next(iter(self._entities.items()))
+            if st.last_event_ts >= cutoff and len(self._entities) <= self.cfg.max_entities:
+                return
+            del self._entities[entity_id]
 
-    def _remove_from_stats(self, st: _EntityStats, e: Event) -> None:
-        amt = float(e.amount)
-        st.sum_amount -= amt
-        st.sumsq_amount -= amt * amt
-
-        mc = st.merchant_counts.get(e.merchant_id, 0)
-        if mc <= 1:
-            st.merchant_counts.pop(e.merchant_id, None)
-        else:
-            st.merchant_counts[e.merchant_id] = mc - 1
-
-        cc = st.country_counts.get(e.country, 0)
-        if cc <= 1:
-            st.country_counts.pop(e.country, None)
-        else:
-            st.country_counts[e.country] = cc - 1
-
-    def get_window(self, entity_id: str) -> Iterable[Event]:
+    def get_window(self, entity_id: str) -> Iterable[WindowEvent]:
         st = self._entities.get(entity_id)
         return st.events if st is not None else deque()
-
-    def time_since_last(self, entity_id: str, now_ts: float) -> float:
-        st = self._entities.get(entity_id)
-        if st is None or st.last_event_ts is None:
-            return float("inf")
-        return max(0.0, now_ts - st.last_event_ts)
 
     def compute_features(self, e: Event) -> dict[str, float]:
         """Compute features for event e using window that includes e.
@@ -113,102 +133,65 @@ class EntityWindowStore:
         Safety behavior is preserved: if the most recent event is the current event,
         features are computed on strictly prior events only.
         """
+        window = float(self.cfg.window_seconds)
+        empty = {
+            "cnt_5m": 0.0,
+            "amt_sum_5m": 0.0,
+            "amt_mean_5m": 0.0,
+            "amt_std_5m": 0.0,
+            "uniq_merchant_5m": 0.0,
+            "uniq_country_5m": 0.0,
+            # Capped at the window: anything older has been forgotten anyway.
+            "time_since_last": window,
+            "rate_per_min": 0.0,
+        }
         st = self._entities.get(e.entity_id)
         if st is None or not st.events:
-            return {
-                "cnt_5m": 0.0,
-                "amt_sum_5m": 0.0,
-                "amt_mean_5m": 0.0,
-                "amt_std_5m": 0.0,
-                "uniq_merchant_5m": 0.0,
-                "uniq_country_5m": 0.0,
-                "time_since_last": float("inf"),
-                "rate_per_min": 0.0,
-            }
+            return empty
 
         cnt = len(st.events)
-        sum_amount = st.sum_amount
-        sumsq_amount = st.sumsq_amount
-        uniq_merchant = float(len(st.merchant_counts))
-        uniq_country = float(len(st.country_counts))
+        sum_units = st.sum_units
+        sumsq_units = st.sumsq_units
+        uniq_merchant = len(st.merchant_counts)
+        uniq_country = len(st.country_counts)
+        previous = st.events[-1]
 
         # Drop current event when present at tail to avoid leakage.
-        if st.events and st.events[-1].event_id == e.event_id:
-            tail = st.events[-1]
+        if previous.event_id == e.event_id:
             cnt -= 1
-            amt = float(tail.amount)
-            sum_amount -= amt
-            sumsq_amount -= amt * amt
+            if cnt == 0:
+                return empty
+            tail, previous = previous, st.events[-2]
+            units = tail.units
+            sum_units -= units
+            sumsq_units -= units * units
+            uniq_merchant -= int(st.merchant_counts[tail.merchant_id] == 1)
+            uniq_country -= int(st.country_counts[tail.country] == 1)
 
-            mc = st.merchant_counts.get(tail.merchant_id, 0)
-            if mc == 1:
-                uniq_merchant -= 1.0
-
-            cc = st.country_counts.get(tail.country, 0)
-            if cc == 1:
-                uniq_country -= 1.0
-
-        if cnt <= 0:
-            return {
-                "cnt_5m": 0.0,
-                "amt_sum_5m": 0.0,
-                "amt_mean_5m": 0.0,
-                "amt_std_5m": 0.0,
-                "uniq_merchant_5m": 0.0,
-                "uniq_country_5m": 0.0,
-                "time_since_last": float(self.time_since_last(e.entity_id, e.ts)),
-                "rate_per_min": 0.0,
-            }
-
-        mean = sum_amount / float(cnt)
-        var = max(0.0, (sumsq_amount / float(cnt)) - (mean * mean))
-        std = float(np.sqrt(var))
-
-        first_ts = st.events[0].ts
-        dur = max(1.0, e.ts - first_ts)
-        rate_per_min = (float(cnt) / dur) * 60.0
-
+        # Exact integer arithmetic until the final division, so this is never negative.
+        variance_times_cnt_squared = cnt * sumsq_units - sum_units * sum_units
+        dur = max(1.0, e.ts - st.events[0].ts)
         return {
             "cnt_5m": float(cnt),
-            "amt_sum_5m": float(sum_amount),
-            "amt_mean_5m": float(mean),
-            "amt_std_5m": std,
-            "uniq_merchant_5m": float(max(0.0, uniq_merchant)),
-            "uniq_country_5m": float(max(0.0, uniq_country)),
-            "time_since_last": float(self.time_since_last(e.entity_id, e.ts)),
-            "rate_per_min": float(rate_per_min),
+            "amt_sum_5m": sum_units / _SCALE,
+            "amt_mean_5m": sum_units / (cnt * _SCALE),
+            "amt_std_5m": math.sqrt(variance_times_cnt_squared) / (cnt * _SCALE),
+            "uniq_merchant_5m": float(uniq_merchant),
+            "uniq_country_5m": float(uniq_country),
+            "time_since_last": float(min(window, max(0.0, e.ts - previous.ts))),
+            "rate_per_min": float((cnt / dur) * 60.0),
         }
 
-    def snapshot_state(self) -> dict[str, object]:
+    def snapshot_state(self) -> dict[str, Any]:
         # Why: bounded per-entity state must survive restart to avoid feature cold-start regressions.
-        out: dict[str, object] = {"entities": {}}
-        entities = out["entities"]  # type: ignore[assignment]
-        for entity_id, st in self._entities.items():
-            entities[entity_id] = {  # type: ignore[index]
-                "events": [e.model_dump() for e in st.events],
-                "sum_amount": float(st.sum_amount),
-                "sumsq_amount": float(st.sumsq_amount),
-                "merchant_counts": dict(st.merchant_counts),
-                "country_counts": dict(st.country_counts),
-                "last_event_ts": st.last_event_ts,
-            }
-        return out
+        # Aggregates are left out, because loading recomputes them from the events. Events are
+        # immutable, so they are shared instead of copied: this runs between two events.
+        return {"entities": [[k, list(st.events)] for k, st in self._entities.items()]}
 
-    def load_snapshot_state(self, state: dict[str, object]) -> None:
+    def load_snapshot_state(self, state: dict[str, Any]) -> None:
         self._entities.clear()
-        entities = state.get("entities", {})
-        for entity_id, payload in entities.items():  # type: ignore[union-attr]
+        for entity_id, rows in state.get("entities", []):
             st = _EntityStats(max_events=self.cfg.max_events_per_entity)
-            for row in payload.get("events", []):  # type: ignore[union-attr]
-                st.events.append(Event(**row))  # type: ignore[arg-type]
-            st.sum_amount = float(payload.get("sum_amount", 0.0))  # type: ignore[union-attr]
-            st.sumsq_amount = float(payload.get("sumsq_amount", 0.0))  # type: ignore[union-attr]
-            st.merchant_counts = {
-                str(k): int(v) for k, v in payload.get("merchant_counts", {}).items()  # type: ignore[union-attr]
-            }
-            st.country_counts = {
-                str(k): int(v) for k, v in payload.get("country_counts", {}).items()  # type: ignore[union-attr]
-            }
-            last_ts = payload.get("last_event_ts", None)  # type: ignore[union-attr]
-            st.last_event_ts = None if last_ts is None else float(last_ts)
+            for row in rows:
+                st.append(WindowEvent(*row))
             self._entities[str(entity_id)] = st

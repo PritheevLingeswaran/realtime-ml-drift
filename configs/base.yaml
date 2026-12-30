@@ -15,6 +15,8 @@ streaming:
     queue_max_size: 5000
     overload_policy: backpressure
     lag_circuit_breaker_seconds: 5.0
+    # Later timestamps are rejected. They would wipe every feature window.
+    max_future_skew_seconds: 300
   micro_batch:
     # Off by default for behavior parity; enable to reduce CPU via batched scoring.
     enabled: false
@@ -26,6 +28,10 @@ streaming:
     group_id: "rtml-drift"
     dlq_topic: "rtml.events.dlq"
     poll_timeout_ms: 500
+    commit_interval_ms: 1000
+    # Set the user name and password with KAFKA_USERNAME and KAFKA_PASSWORD.
+    security_protocol: PLAINTEXT   # PLAINTEXT | SSL | SASL_PLAINTEXT | SASL_SSL
+    sasl_mechanism: null           # PLAIN | SCRAM-SHA-256 | SCRAM-SHA-512
   drift:
     enabled: true
     # After burn-in (300 s), 1500 warm-up events and 2000 reference events, at up to 20 events/s.
@@ -37,7 +43,11 @@ feature_engineering:
   # Skip model and drift-reference fitting until the windows fill, so that a cold start is not
   # learned as normal. null means window_seconds. 0 turns it off.
   burn_in_seconds: null
+  # A longer gap in traffic empties the windows, so burn-in starts again. null = half a window.
+  max_gap_seconds: null
   max_events_per_entity: 500
+  # Idle entities are forgotten after window_seconds. This caps a flood of new ids.
+  max_entities: 200000
   features:
     - cnt_5m
     - amt_sum_5m
@@ -136,6 +146,7 @@ monitoring:
   log_level: INFO
   snapshot_interval_seconds: 120
   alert_buffer_size: 1000
+  alert_sink_max_bytes: 50000000
   logging:
     sample_rate: 0.01
   prometheus:
@@ -148,6 +159,8 @@ api:
   max_alerts_returned: 200
   max_request_bytes: 131072
   max_requests_per_minute_per_ip: 1200
+  # Exact origins of dashboards on other hosts. The bundled dashboard needs none.
+  cors_allowed_origins: []
 
 state:
   restore_on_startup: true
@@ -158,8 +171,10 @@ state:
     check_interval_events: 100
 
 security:
-  # Dev default only. In production use gateway auth/mTLS and secret management.
+  # Local use only. RTML_ADMIN_API_KEY overrides it, and production refuses this value.
   admin_api_key: "change-me"
+  # true: event, state and alert endpoints need x-api-key to match RTML_API_KEY.
+  require_api_key: false
 
 benchmarking:
   # Production default: keep anomaly rate in a resume-defensible band (0.5%-2%).

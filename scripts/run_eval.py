@@ -7,7 +7,7 @@ from evaluation.evaluate import run_evaluation
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser()
-    p.add_argument("--config", default=None)
+    p.add_argument("--config", default="configs/replay.yaml")
     return p.parse_args()
 
 

@@ -7,4 +7,5 @@
 
 ## Consequences
 - Isolation Forest is not truly online; drift is handled operationally (monitor + review).
-- In-memory state is not HA by itself. In prod, you would persist state and run replicas.
+- In-memory state is not HA. It is saved to disk and restored, but only one instance can own a
+  stream, so a restart is a short outage. See deployment.md.

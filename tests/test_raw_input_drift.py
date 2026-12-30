@@ -89,6 +89,5 @@ def test_burn_in_defaults_to_the_feature_window(config: str) -> None:
 
     state = build_state(f"configs/{config}.yaml", allow_restore=False)
     window = int(state.config["feature_engineering"]["window_seconds"])
-    assert _in_burn_in(state, _event(0))
-    assert _in_burn_in(state, _event(window - 1))
+    assert all(_in_burn_in(state, _event(i)) for i in range(window))
     assert not _in_burn_in(state, _event(window))

@@ -38,7 +38,7 @@ Core flow:
 6. A guarded threshold controller updates alert thresholds only when safety conditions allow it.
 7. Alerts, Prometheus metrics, JSON logs, and snapshots are emitted for monitoring and recovery.
 
-![Architecture Diagram](docs/architecture.png)
+See [`docs/architecture.md`](docs/architecture.md) for the diagram and design choices.
 
 ## Model / Pipeline
 
@@ -80,7 +80,8 @@ The repository evaluates both model quality and production performance.
 - `Latency`: API and pipeline response time at p50, p95, and p99
 - `Throughput`: sustained requests or events processed per second
 
-Latest measured alert-quality results from repository artifacts:
+Alert-quality results from an earlier benchmark run, before the changes listed under "Unreleased" in
+[`CHANGELOG.md`](CHANGELOG.md). Current drift detection results are in [`docs/demo.md`](docs/demo.md).
 
 | Metric | Adaptive live run | Fixed baseline |
 | --- | ---: | ---: |
@@ -97,6 +98,8 @@ Notes:
 - Performance metrics are reported separately below because they come from different benchmark artifacts.
 
 ## Results
+
+These figures and the latencies below also come from the earlier benchmark runs.
 
 The system demonstrates that guarded threshold adaptation can reduce noisy alerting while preserving production-grade performance characteristics.
 
@@ -144,9 +147,10 @@ Representative response:
 
 ```json
 {
-  "status": "ok",
+  "status": "scored",
   "event_id": "manual_1",
   "drift_active": false,
+  "drift_reasons": [],
   "is_anomaly": false,
   "score": 0.1842,
   "threshold": 0.8123
@@ -155,16 +159,19 @@ Representative response:
 
 ## Demo
 
-- `Demo video`: add link or embed here
-- `Screenshots`: add API, metrics dashboard, and alert timeline screenshots here
-- `API example`: demonstrate `/score`, `/detect_drift`, and `/alerts`
+`docker compose up --build` starts the service with Prometheus and Grafana and shows drift being
+detected after about three and a half minutes. See [`docs/demo.md`](docs/demo.md).
 
-Suggested assets:
+## Production
 
-- `docs/demo.mp4`
-- `docs/screenshots/api.png`
-- `docs/screenshots/metrics.png`
-- `docs/screenshots/alerts.png`
+```bash
+cp .env.example .env     # then fill in the keys
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+- [`docs/deployment.md`](docs/deployment.md): setup, updates and limits, such as one instance per stream
+- [`docs/security.md`](docs/security.md): what is protected and what you still have to provide
+- [`docs/runbook.md`](docs/runbook.md): what to do when an alert fires
 
 ## How to Run
 
@@ -181,7 +188,7 @@ cd realtime-ml-drift
 python3 -m venv .venv
 source .venv/bin/activate
 pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 ### Step 3: Run application
@@ -239,10 +246,9 @@ The system is realistic about failure modes and includes guardrails, but it is n
 
 ## Future Work
 
-- Add a real architecture diagram to [`docs/architecture.png`](docs/architecture.png)
 - Add dashboard screenshots and a short demo video
 - Expand live evaluation with longer soak tests and multi-node deployment scenarios
 - Improve recall without losing the precision gains from adaptive thresholding
 - Add richer drift labeling and incident review workflows
 - Support automated experiment tracking for benchmark and threshold-sweep runs
-- Add container-first deployment documentation with Kubernetes examples
+- Add tested Kubernetes manifests

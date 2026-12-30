@@ -1,0 +1,24 @@
+# For scripts that replay data/raw/streams/dev_stream.jsonl.
+# That recording packs thousands of events into under a second, so feature windows never fill by
+# time and a time-based burn-in would skip the whole run. Results are for a cold start: use
+# scripts/evaluate_drift_scenarios.py to measure drift detection.
+app:
+  env: dev
+
+feature_engineering:
+  burn_in_seconds: 0
+  # Left out: time_since_last. The recording has no realistic time gaps, so that feature would
+  # only separate first-time entities from all others.
+  features: [cnt_5m, amt_sum_5m, amt_mean_5m, amt_std_5m, uniq_merchant_5m, uniq_country_5m, rate_per_min]
+
+adaptation:
+  # Scores run higher on a cold start than the limits in base.yaml expect.
+  initial_threshold: 0.9972
+  min_threshold: 0.9971
+  max_threshold: 0.999
+  max_step: 0.0005
+
+state:
+  snapshot:
+    # Scripts must not overwrite the state of a running service.
+    path: data/processed/state/replay_snapshot.json

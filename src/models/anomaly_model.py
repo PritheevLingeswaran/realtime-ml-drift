@@ -25,7 +25,8 @@ class IsolationForestModel:
             n_estimators=self.n_estimators,
             contamination=self.contamination,
             random_state=self.random_state,
-            n_jobs=-1,
+            # One thread: scoring a few events is far cheaper than starting a thread pool.
+            n_jobs=1,
         )
 
     def fit(self, x: np.ndarray) -> None:

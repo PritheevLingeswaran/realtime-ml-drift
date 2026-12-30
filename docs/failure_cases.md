@@ -17,4 +17,5 @@
 
 4. **State blow-up**
    - Entity cardinality spikes; window store memory grows.
-   - Mitigation: max_events_per_entity, eviction, drop policies, backpressure.
+   - Mitigation: idle entities are forgotten after one window, `max_entities` caps the total, and
+     `max_events_per_entity` caps each one.

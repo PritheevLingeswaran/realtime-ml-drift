@@ -38,7 +38,7 @@ def load_config(config_path: str | None) -> AppConfig:
     - Always load configs/base.yaml first
     - Then merge an optional env override file (dev/prod) on top
     - Then merge optional overlays from CONFIG_OVERLAYS env var
-    - Then apply small env var overrides (APP_ENV, SEED, API_* etc.)
+    - Then apply small env var overrides (see .env.example)
     """
     default_base = os.environ.get("CONFIG_BASE", "configs/base.yaml")
     base_cfg = load_yaml(default_base)
@@ -73,6 +73,15 @@ def load_config(config_path: str | None) -> AppConfig:
 
     cfg.setdefault("api", {})
     cfg["api"]["host"] = os.environ.get("API_HOST", cfg["api"].get("host", "0.0.0.0"))
+    if "START_BACKGROUND_STREAM" in os.environ:
+        value = os.environ["START_BACKGROUND_STREAM"].strip().lower()
+        if value not in ("true", "false"):
+            raise ValueError("START_BACKGROUND_STREAM must be true or false")
+        cfg["api"]["start_background_stream"] = value == "true"
+    for key in ("bootstrap_servers", "security_protocol", "sasl_mechanism"):
+        value = os.environ.get(f"KAFKA_{key.upper()}")
+        if value:
+            cfg.setdefault("streaming", {}).setdefault("kafka", {})[key] = value
     port = os.environ.get("API_PORT")
     cfg["api"]["port"] = int(port) if port else int(cfg["api"].get("port", 8000))
 

@@ -190,9 +190,26 @@ function pushHistory(score, threshold, driftScore) {
 }
 
 // ===== API CALLS =====
+// Production needs an API key. It is kept for this browser tab only.
+let askedForKey = false;
+async function apiFetch(path, options = {}) {
+  const key = sessionStorage.getItem('rtmlApiKey');
+  const headers = { ...options.headers, ...(key ? { 'x-api-key': key } : {}) };
+  const r = await fetch(API + path, { ...options, headers });
+  if (r.status === 401 && !askedForKey) {
+    askedForKey = true;
+    const entered = window.prompt('This service needs an API key:');
+    if (entered) {
+      sessionStorage.setItem('rtmlApiKey', entered.trim());
+      return apiFetch(path, options);
+    }
+  }
+  return r;
+}
+
 async function fetchJSON(path) {
   try {
-    const r = await fetch(API + path);
+    const r = await apiFetch(path);
     if (!r.ok) throw new Error(r.status);
     return await r.json();
   } catch (e) {
@@ -333,7 +350,7 @@ function renderAlerts(alerts) {
         <div class="alert-meta">
           <span class="score-pill ${a.severity === 'critical' || a.severity === 'high' ? 'bad' : a.severity === 'medium' ? 'warn' : 'ok'}">${a.severity.toUpperCase()}</span>
           <span>Score: ${a.score.toFixed(4)}</span>
-          <span>Event: ${a.event_id.substring(0, 12)}…</span>
+          <span>Event: ${escapeHtml(a.event_id.substring(0, 12))}…</span>
         </div>
       </div>
       <div class="alert-time">${formatTime(a.ts)}</div>
@@ -362,15 +379,16 @@ async function sendTestEvent() {
     merchant_category: ['electronics', 'grocery', 'travel', 'dining', 'gaming'][Math.floor(Math.random() * 5)],
     country: ['US', 'GB', 'DE', 'JP', 'IN'][Math.floor(Math.random() * 5)],
     channel: ['web', 'mobile', 'pos'][Math.floor(Math.random() * 3)],
-    device_type: ['desktop', 'mobile', 'tablet'][Math.floor(Math.random() * 3)],
+    device_type: ['desktop', 'ios', 'android'][Math.floor(Math.random() * 3)],
   };
 
   try {
-    const r = await fetch(API + '/detect_drift', {
+    const r = await apiFetch('/detect_drift', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(event),
     });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     const resultEl = $('#scoreResult');
     if (data.status === 'warming_up') {
