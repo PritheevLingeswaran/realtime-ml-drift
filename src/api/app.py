@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import hmac
+import mimetypes
 import os
 import time
 from collections.abc import AsyncIterator
@@ -35,6 +36,11 @@ from src.streaming.runner import (
     train_shadow_model,
 )
 from src.utils.config_schema import admin_api_key, check_production_safety, client_api_key
+
+# On many Windows computers .js is registered as plain text, and browsers refuse to run that.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("image/svg+xml", ".svg")
 
 
 def _matches(given: str | None, expected: str) -> bool:
