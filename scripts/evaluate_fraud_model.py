@@ -30,7 +30,7 @@ from scripts.evaluate_public_data import (
     load_cards,
 )
 from src.drift.adaptation import ThresholdController
-from src.feature_engineering.featurizer import CATEGORY_FIELDS, Row, with_context
+from src.feature_engineering.featurizer import Row
 from src.feedback.store import FeedbackConfig, FeedbackStore
 from src.models.explain import explain
 from src.models.fraud_model import FraudScorer, TrainingData, train_and_test
@@ -61,7 +61,7 @@ def score_events(
                 state.scorer.warmup_update(feats)  # type: ignore[union-attr]
             continue
         scored.append((e, label))
-        rows.append(with_context(feats, e))
+        rows.append(state.featurizer.with_context(feats, e))
     scores = scores_of(state.scorer, rows)
     return scored, rows, np.array(scores), thresholds(state.threshold, scored, scores)
 
@@ -75,16 +75,17 @@ def thresholds(
 
 
 def alert_reasons(
-    scorer: Scorer, rows: list[Row], flagged: np.ndarray, threshold: np.ndarray, window: float
+    state: ServiceState, scorer: Scorer, rows: list[Row], flagged: np.ndarray, threshold: np.ndarray
 ) -> dict[str, Any]:
     """How often the stated values are the whole reason: with usual ones there is no alert."""
+    window = float(state.config["feature_engineering"]["window_seconds"])
     chosen = np.flatnonzero(flagged)
     if len(chosen) > 3000:
         chosen = np.random.default_rng(0).choice(chosen, 3000, replace=False)
     complete, count, first = 0, 0, Counter[str]()
     examples = []
     for i in chosen.tolist():
-        reasons = explain(scorer, rows[i], float(threshold[i]), window)
+        reasons = explain(scorer, rows[i], float(threshold[i]), window, state.use_case)
         if not reasons:
             continue
         complete += min(r["score_without"] for r in reasons) < threshold[i]
@@ -110,6 +111,7 @@ def recall_at(scores: np.ndarray, alerts: int, of: np.ndarray) -> float:
 def unknown_kinds(
     data: TrainingData,
     numeric: list[str],
+    categorical: list[str],
     events: list[LabelledEvent],
     rows: list[Row],
     scores: dict[str, np.ndarray],
@@ -121,7 +123,7 @@ def unknown_kinds(
     known = np.array([str(r["merchant_category"]) for r in data.rows])
     out = {}
     for name, frauds in Counter(category[fraud].tolist()).most_common(4):
-        blind = FraudScorer.train(data.select(~(data.is_fraud & (known == name))), numeric)
+        blind = FraudScorer.train(data.select(~(data.is_fraud & (known == name))), numeric, categorical)
         of = fraud & (category == name)
         out[name] = {
             "frauds": frauds,
@@ -141,8 +143,8 @@ def evaluate(
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     state = build_state(config, allow_restore=False)
-    window = float(state.config["feature_engineering"]["window_seconds"])
     numeric = [*state.featurizer.enabled_features, "hour"]
+    categorical = state.featurizer.categories
     errors: list[Exception] = []
     with tempfile.TemporaryDirectory() as directory:
         store = FeedbackStore(
@@ -157,12 +159,12 @@ def evaluate(
         rng = np.random.default_rng(0)
         frauds = [e.event_id for e, y in learn if y and rng.random() < reported]
         store.label(dict.fromkeys(frauds, True), "evaluation")
-        data = store.training_data([*numeric, *CATEGORY_FIELDS])
+        data = store.training_data([*numeric, *categorical])
         store.close()
     if errors:
         raise errors[0]
     log("training")
-    fraud_model = train_and_test(data, numeric, state.feedback.cfg.min_frauds)
+    fraud_model = train_and_test(data, numeric, categorical, state.feedback.cfg.min_frauds)
     recent_scores = scores_of(fraud_model, rows[-SWITCH_EVENTS:])
     del rows
 
@@ -193,12 +195,13 @@ def evaluate(
         result[name] = {
             "alert_rate": float(flagged.mean()),
             **label_metrics(labels, model_scores, flagged, cards),
-            "reasons": alert_reasons(model, rows, flagged, model_limits, window),
+            "reasons": alert_reasons(state, model, rows, flagged, model_limits),
         }
     if with_unknown_kinds:
         result["frauds_of_a_kind_never_reported_before"] = unknown_kinds(
             data,
             numeric,
+            categorical,
             test,
             rows,
             {"anomaly": anomaly_scores, "fraud": fraud_scores},
