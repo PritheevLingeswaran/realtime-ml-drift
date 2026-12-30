@@ -9,9 +9,10 @@ Streaming-first machine learning system for real-time anomaly scoring, drift det
 ![Prometheus](https://img.shields.io/badge/Prometheus-Metrics-E6522C)
 ![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED)
 
-![Dashboard during the demo: normal traffic, then amounts double and drift is detected](docs/images/dashboard.gif)
+![The dashboard: a model that learned from reported fraud takes over, and later a change in payments is noticed](docs/images/dashboard.gif)
 
-*The demo with synthetic traffic: payment amounts double, and the status turns to drift.*
+*A recording of the service scoring simulated card payments, sped up. First the model that learned from
+fraud takes over. Then all amounts double, and the service notices. [Open it in your browser](https://realtime-ml-drift.vercel.app).*
 
 ## The Project in Two Minutes
 
@@ -30,6 +31,8 @@ On five later months of simulated card payments, the model that learned from fee
 frauds. The first model found 55%, with about the same number of alerts.
 
 ![Alerts with reasons, and buttons to mark them as fraud or not fraud](docs/images/alerts.png)
+
+![Learning from answers: report, train, compare, switch, and how good each model was](docs/images/learning.png)
 
 **More:** [Results](#results) · [Questions and answers](#questions-and-answers) ·
 [Bugs worth telling](#bugs-worth-telling) · [Limits](#limits) · [How to run](#how-to-run)
