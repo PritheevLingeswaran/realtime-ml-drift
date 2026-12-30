@@ -15,7 +15,8 @@ from src.models.fraud_model import (
     train_and_test,
 )
 
-NUMERIC = ["amount", "cnt_5m", "hour"]
+NUMERIC = ["amount", "count", "hour"]
+CATEGORICAL = ["merchant_category", "country", "channel", "device_type"]
 
 
 def _data(n: int = 6000, seed: int = 0) -> TrainingData:
@@ -24,7 +25,7 @@ def _data(n: int = 6000, seed: int = 0) -> TrainingData:
     rows: list[Row] = [
         {
             "amount": float(rng.lognormal(3.0, 0.5)),
-            "cnt_5m": float(rng.poisson(2)),
+            "count": float(rng.poisson(2)),
             "hour": float(rng.integers(24)),
             "merchant_category": str(rng.choice(["food", "games", "travel"])),
             "country": "US",
@@ -48,7 +49,7 @@ def data() -> TrainingData:
 
 @pytest.fixture(scope="module")
 def scorer(data: TrainingData) -> FraudScorer:
-    return train_and_test(data, NUMERIC, min_frauds=50)
+    return train_and_test(data, NUMERIC, CATEGORICAL, min_frauds=50)
 
 
 def test_it_finds_fraud_that_looks_ordinary(scorer: FraudScorer) -> None:
@@ -94,18 +95,18 @@ def test_unknown_categories_and_empty_batches_are_scored(
 def test_too_little_feedback_is_refused(data: TrainingData) -> None:
     frauds = int(data.is_fraud.sum())
     with pytest.raises(ModelActionError, match=f"{frauds} known frauds"):
-        train_and_test(data, NUMERIC, min_frauds=frauds + 1)
+        train_and_test(data, NUMERIC, CATEGORICAL, min_frauds=frauds + 1)
     only_frauds = data.select(data.is_fraud)
     with pytest.raises(ModelActionError, match="0 other events"):
-        train_and_test(only_frauds, NUMERIC, min_frauds=50)
+        train_and_test(only_frauds, NUMERIC, CATEGORICAL, min_frauds=50)
     nothing = data.select(np.zeros(len(data.rows), dtype=bool))
     with pytest.raises(ModelActionError, match="0 known frauds"):
-        train_and_test(nothing, NUMERIC, min_frauds=50)
+        train_and_test(nothing, NUMERIC, CATEGORICAL, min_frauds=50)
 
 
 def test_frauds_at_a_single_moment_cannot_be_split_by_time(data: TrainingData) -> None:
     ts = np.where(data.is_fraud, 100.0, data.ts)
     same_time = TrainingData(data.rows, data.is_fraud, data.weight, ts, data.was_flagged)
-    assert compare_on_newest(same_time, NUMERIC) is None
-    details = train_and_test(same_time, NUMERIC, min_frauds=50).details
+    assert compare_on_newest(same_time, NUMERIC, CATEGORICAL) is None
+    details = train_and_test(same_time, NUMERIC, CATEGORICAL, min_frauds=50).details
     assert details["test_on_newest_events"] is None
