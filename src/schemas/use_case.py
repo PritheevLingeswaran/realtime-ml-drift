@@ -91,6 +91,8 @@ _TAKEN = {"event_id", "ts", "entity_id", "drift_tag", "hour", "count", "time_sin
 
 class UseCase(_Part):
     words: Words
+    # Where a person can look at an event, for the dashboard. {event_id} is filled in.
+    link: Annotated[str, Field(pattern=r"^https://[^\s{}]+\{event_id\}[^\s{}]*$")] | None = None
     numbers: dict[FieldName, NumberField] = {}
     categories: dict[FieldName, CategoryField] = {}
     ids: dict[FieldName, IdField] = {}
