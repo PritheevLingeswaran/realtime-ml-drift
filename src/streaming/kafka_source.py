@@ -10,7 +10,7 @@ import structlog
 from pydantic import ValidationError
 
 from src.monitoring import metrics as m
-from src.schemas.event_schema import Event
+from src.schemas.event_schema import BaseEvent
 
 
 @dataclass
@@ -38,11 +38,13 @@ class KafkaEventSource:
     def __init__(
         self,
         cfg: KafkaConfig,
+        event_model: type[BaseEvent],
         *,
         consumer_factory: Callable[..., Any] | None = None,
         producer_factory: Callable[..., Any] | None = None,
     ) -> None:
         self.cfg = cfg
+        self._event_model = event_model
         self._consumer_factory = consumer_factory
         self._producer_factory = producer_factory
         self._consumer: Any = None
@@ -112,7 +114,7 @@ class KafkaEventSource:
                 if producer is not None:
                     await producer.stop()
 
-    async def stream(self) -> AsyncIterator[tuple[Event | None, Any]]:
+    async def stream(self) -> AsyncIterator[tuple[BaseEvent | None, Any]]:
         """Yield (event, record). event is None if the record was unreadable and dead-lettered.
 
         Unreadable records are still yielded, so that they are committed in order.
@@ -126,10 +128,10 @@ class KafkaEventSource:
                     yield await self._decode(rec), rec
             await self._commit_if_due()
 
-    async def _decode(self, rec: Any) -> Event | None:
+    async def _decode(self, rec: Any) -> BaseEvent | None:
         try:
             # A record without a value (a Kafka tombstone) is not an event either.
-            return Event.model_validate_json(rec.value or b"")
+            return self._event_model.model_validate_json(rec.value or b"")
         except ValidationError as ex:
             m.DESERIALIZE_ERRORS_TOTAL.labels(source="kafka").inc()
             await self.dead_letter(rec, f"unreadable: {type(ex).__name__}")
