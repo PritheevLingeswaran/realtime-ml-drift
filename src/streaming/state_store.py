@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic_core import from_json, to_json
 
-SNAPSHOT_SCHEMA_VERSION = 4
+SNAPSHOT_SCHEMA_VERSION = 5
 
 
 @dataclass
@@ -77,6 +77,7 @@ def config_fingerprint(cfg: dict[str, Any]) -> str:
     """Identifies the settings that saved state depends on."""
     fcfg = cfg["feature_engineering"]
     relevant = {
+        "events": cfg["events"],
         "features": fcfg["features"],
         "window_seconds": fcfg["window_seconds"],
         "model": cfg["model"],
