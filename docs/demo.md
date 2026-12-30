@@ -20,6 +20,15 @@ Prometheus is at http://localhost:9090. Its Alerts page shows `DriftDetected` ab
 status changes. To run another config: `RTML_CONFIG=configs/dev.yaml docker compose up`.
 Kafka is optional: `docker compose --profile kafka up`.
 
+## The dashboard
+
+Open http://localhost:8000. It shows whether payments look normal, every alert with its reasons, how the
+model learns from your answers, and how the service is doing. Marking alerts and changing the model need
+the admin key (`change-me` in the demo).
+
+A copy without a service, such as the one on Vercel, plays `frontend/demo/recording.json` and says so.
+To record it again: `PYTHONPATH=. python scripts/record_demo.py`.
+
 ## Detection results by drift type
 
 ```bash
