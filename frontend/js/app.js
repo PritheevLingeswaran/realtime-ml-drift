@@ -1,5 +1,5 @@
 import { TimeChart, timeOf } from './charts.js';
-import { connect, KeyNeeded, Refused } from './source.js';
+import { connect, KeyNeeded, openRecording, RECORDINGS, Refused } from './source.js';
 
 const STATE_EVERY_MS = 2000;
 const ALERTS_EVERY_MS = 4000;
@@ -19,14 +19,13 @@ function h(tag, props = {}, ...children) {
 }
 
 const whole = new Intl.NumberFormat();
-const money = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percent = (v, digits = 1) => `${(v * 100).toFixed(digits)}%`;
 const axisPercent = (v) => `${+(v * 100).toFixed(2)}%`;
 const millis = (s) => (s < 0.001 ? '<1 ms' : s < 0.01 ? `${(s * 1000).toFixed(1)} ms` : `${whole.format(Math.round(s * 1000))} ms`);
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const plural = (n, word) => `${whole.format(n)} ${word}${n === 1 ? '' : 's'}`;
 
-// The time, and the day too if the payment is not from the last few hours.
+// The time, and the day too if it is not from the last few hours.
 const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const when = (t) => (Math.abs(Date.now() / 1000 - t) < 43200 ? timeOf(t) : `${day.format(new Date(t * 1000))}, ${timeOf(t, false)}`);
 
@@ -37,18 +36,13 @@ function ago(unix) {
   return s < 7200 ? `${plural(Math.round(s / 60), 'minute')} ago` : `${Math.round(s / 3600)} hours ago`;
 }
 
-function span(seconds) {
-  for (const [unit, length] of [['day', 86400], ['hour', 3600], ['minute', 60]]) {
-    if (seconds >= 2 * length || seconds === length) return plural(Math.round(seconds / length), unit);
-  }
-  return plural(Math.round(seconds), 'second');
-}
-
-const MODELS = { anomaly: 'Finds the unusual', fraud: 'Learned from fraud' };
-const MODEL_NAMES = { anomaly: 'anomaly model', fraud: 'fraud model' };
+// "fraud" is the name in the API for whatever people report, in every use case.
+const MODEL_NAMES = { anomaly: 'anomaly model', fraud: 'learned model' };
 const modelName = (kind, version) => `${MODEL_NAMES[kind] ?? kind} (version ${version})`;
 
 let source;
+let useCase;
+let words; // What to call things: { event, events, entity, entities, problem, problems, confirm, deny }
 let samples = [];
 let service = {};
 let alerts = [];
@@ -59,44 +53,46 @@ let connected = false;
 const answers = new Map(); // What this tab has answered, by event id.
 
 const charts = {
-  flagged: new TimeChart($('chartFlagged'), 'Payments flagged as suspicious'),
-  rate: new TimeChart($('chartRate'), 'Payments per second'),
-  lag: new TimeChart($('chartLag'), 'Time to answer'),
-  drift: new TimeChart($('chartDrift'), 'Drift score'),
-  threshold: new TimeChart($('chartThreshold'), 'Alert threshold'),
+  flagged: new TimeChart($('chartFlagged')),
+  rate: new TimeChart($('chartRate')),
+  lag: new TimeChart($('chartLag')),
+  drift: new TimeChart($('chartDrift')),
+  threshold: new TimeChart($('chartThreshold')),
 };
 
 /* ---------- Status and charts ---------- */
 
-const CHANGES = {
-  'amount:ks': 'the usual amounts are different',
-  'amount:tail_ratio': 'there are more very large amounts',
-  'merchant_category:psi': 'the mix of shops is different',
-  'country:psi': 'payments come from other countries',
-  'channel:psi': 'the mix of web, mobile and shop payments is different',
-  'device_type:psi': 'people use other devices',
-  window_features: 'accounts behave differently than before',
-};
-const inWords = (reasons) => reasons.map((r) => CHANGES[r] ?? r.replaceAll('_', ' ')).join(', and ');
+// "amount:ks" in words: which field, and which check noticed it.
+function inWords(reasons) {
+  return reasons.map((reason) => {
+    const [field, check] = reason.split(':');
+    const { plural } = useCase.numbers[field] ?? useCase.categories[field] ?? {};
+    if (reason === 'window_features') return `${words.entities} behave differently than before`;
+    if (!plural) return reason.replaceAll('_', ' ');
+    if (check === 'ks') return `the usual ${plural} are different`;
+    if (check === 'tail_ratio') return `there are more very high ${plural}`;
+    return `the mix of ${plural} is different`;
+  }).join(', and ');
+}
 
 function status(s) {
   const shift = [...samples].reverse();
   const calm = shift.findIndex((p) => !p.drift_active);
   if (s.stream_status === 'failed') {
-    return ['changed', 'The payment stream is down', 'The service keeps trying to connect again. Scoring through the API still works.'];
+    return ['changed', `The stream of ${words.events} is down`, 'The service keeps trying to connect again. Scoring through the API still works.'];
   }
   if (!s.model_ready || !s.burn_in_done) {
-    return ['waiting', 'Learning what is normal', 'The first payments show the service what normal looks like. Alerts start after that.'];
+    return ['waiting', 'Learning what is normal', `The first ${words.events} show the service what normal looks like. Alerts start after that.`];
   }
   if (s.drift_active) {
     const since = calm > 0 ? ` Noticed at ${timeOf(shift[calm - 1].t, false)}.` : '';
-    const why = s.drift_reasons.length ? `${capital(inWords(s.drift_reasons))}.` : 'Payments no longer look like the ones the model knows.';
-    return ['changed', 'Payments have changed', `${why}${since} The alert threshold stays fixed until this is over.`];
+    const why = s.drift_reasons.length ? `${capital(inWords(s.drift_reasons))}.` : `${capital(words.events)} no longer look like the ones the model knows.`;
+    return ['changed', `${capital(words.events)} have changed`, `${why}${since} The alert threshold stays fixed until this is over.`];
   }
   if (s.small_drift_active) {
-    return ['', 'Payments are slowly changing', `${capital(inWords(s.small_drift_reasons))}. This is often natural, and nothing needs to be done right away.`];
+    return ['', `${capital(words.events)} are slowly changing`, `${capital(inWords(s.small_drift_reasons))}. This is often natural, and nothing needs to be done right away.`];
   }
-  return ['', 'Payments look normal', `${percent(s.anomaly_rate)} of recent payments were flagged. The service aims for ${percent(s.target_anomaly_rate, 0)}.`];
+  return ['', `${capital(words.events)} look normal`, `${percent(s.anomaly_rate)} of recent ${words.events} were flagged. The service aims for ${percent(s.target_anomaly_rate, 0)}.`];
 }
 
 function setText(id, text) {
@@ -129,36 +125,40 @@ function showStatus() {
   setText('figRate', recent.length ? whole.format(Math.round(recent.reduce((a, p) => a + p.v, 0) / recent.length)) : '–');
   setText('figTotal', `${whole.format(s.processed_events_total)} so far`);
   setText('figLag', s.model_ready ? millis(s.processing_lag_p95_seconds) : '–');
-  setText('figModel', MODELS[s.model_kind] ?? s.model_kind);
+  setText('figModel', s.model_kind === 'fraud' ? `Learned from ${words.problems}` : 'Finds the unusual');
   setText('figVersion', `version ${s.model_version}`);
 
   const moments = samples.slice(1).flatMap((p, i) => {
     const before = samples[i];
     if (p.model_version !== before.model_version) {
-      return [{ t: p.t, text: p.model_kind === 'fraud' ? 'Fraud model in use' : 'Anomaly model in use' }];
+      return [{ t: p.t, text: `${capital(MODEL_NAMES[p.model_kind])} in use` }];
     }
     return p.drift_active && !before.drift_active ? [{ t: p.t, text: 'Change noticed' }] : [];
   });
   const line = (key) => samples.map((p) => ({
-    t: p.t, v: p[key], hot: p.drift_active, note: p.drift_active ? 'Payments have changed' : null,
+    t: p.t, v: p[key], hot: p.drift_active, note: p.drift_active ? `${capital(words.events)} have changed` : null,
   }));
   charts.flagged.update(line('anomaly_rate'), {
+    name: `${capital(words.events)} flagged`,
     format: (v, axis) => (axis ? axisPercent(v) : percent(v, 2)),
     limit: { value: s.target_anomaly_rate, text: `Target ${percent(s.target_anomaly_rate, 0)}` },
     min: 0.025,
     moments,
-    empty: s.model_ready ? 'Waiting for payments' : 'The chart starts when the model is ready',
+    empty: s.model_ready ? `Waiting for ${words.events}` : 'The chart starts when the model is ready',
   });
-  charts.rate.update(perSecond, { format: (v) => whole.format(Math.round(v)), min: 1 });
+  charts.rate.update(perSecond, { name: `${capital(words.events)} per second`, format: (v) => whole.format(Math.round(v)), min: 1 });
   charts.lag.update(line('processing_lag_p95_seconds').map((p) => ({ t: p.t, v: p.v * 1000 })), {
+    name: 'Time to answer',
     format: (v, axis) => (axis ? `${+v.toFixed(2)}` : `${v.toFixed(2)} ms`),
   });
   charts.drift.update(line('drift_score'), {
+    name: 'Drift score',
     format: (v, axis) => (axis ? `${+v.toFixed(2)}` : v.toFixed(2)),
     limit: s.drift_score_threshold > 0 ? { value: s.drift_score_threshold, text: `Alarm at ${s.drift_score_threshold.toFixed(2)}` } : null,
     min: 0.5,
   });
   charts.threshold.update(line('threshold').map((p) => ({ t: p.t, v: p.v })), {
+    name: 'Alert threshold',
     format: (v, axis) => (axis ? `${+v.toFixed(4)}` : v.toFixed(4)),
     zero: false,
   });
@@ -167,12 +167,12 @@ function showStatus() {
 
 function showFacts(s) {
   const facts = {
-    'Payment stream': { stopped: source.recorded ? 'Recorded' : 'Off, payments come through the API' }[s.stream_status] ?? capital(s.stream_status),
-    'Accounts being watched': whole.format(s.tracked_entities),
-    'Inputs per payment': whole.format(s.features),
+    'Stream': { stopped: source.recorded ? 'Recorded' : `Off, ${words.events} come through the API` }[s.stream_status] ?? capital(s.stream_status),
+    [`${capital(words.entities)} being watched`]: whole.format(s.tracked_entities),
+    [`Inputs per ${words.event}`]: whole.format(s.features),
     'Threshold adjusts itself': s.adaptation_frozen ? 'Paused by hand or overload' : s.drift_active ? 'Paused during the change' : 'Yes',
     'Waiting in the queue': whole.format(s.queue_depth),
-    'Payments lost': whole.format(s.dropped_events_total),
+    [`${capital(words.events)} lost`]: whole.format(s.dropped_events_total),
     'Sent twice, counted once': whole.format(s.duplicate_events_total),
     'State saved': s.last_snapshot_unix ? ago(s.last_snapshot_unix) : 'Not yet, or switched off',
   };
@@ -225,56 +225,51 @@ function showAlerts() {
     const button = h('button', { 'data-event': a.event_id },
       h('b', {}, mainReason(a)), h('time', {}, when(a.ts)),
       h('small', {}, [a.entity_id.split('|')[0], more].filter(Boolean).join(', ')),
-      answer === undefined ? severityMark(a) : h('small', { className: answer ? 'bad' : 'fine' }, answer ? 'Fraud' : 'Not fraud'));
+      answer === undefined ? severityMark(a) : h('small', { className: answer ? 'bad' : 'fine' }, answer ? words.confirm : words.deny));
     if (a.event_id === selected?.event_id) button.setAttribute('aria-current', 'true');
     return h('li', {}, button);
   });
-  const nothing = alerts.length ? 'No alert matches this filter.' : service.model_ready ? 'No suspicious payments so far.' : 'Alerts start when the model has learned what is normal.';
+  const nothing = alerts.length ? 'No alert matches this filter.' : service.model_ready ? `No ${words.events} were flagged so far.` : 'Alerts start when the model has learned what is normal.';
   const focused = $('list').contains(document.activeElement) ? document.activeElement.dataset.event : null;
   $('list').replaceChildren(...(rows.length ? rows : [h('li', { className: 'none' }, nothing)]));
   if (focused) [...$('list').querySelectorAll('button')].find((b) => b.dataset.event === focused)?.focus({ preventScroll: true });
 }
 
-const AMOUNTS = new Set(['amount', 'amt_sum_5m', 'amt_mean_5m', 'amt_std_5m']);
-const COMPARABLE = new Set([...AMOUNTS, 'cnt_5m', 'uniq_merchant_5m', 'uniq_country_5m', 'time_since_last', 'rate_per_min']);
-
-function valueText(feature, value) {
-  if (AMOUNTS.has(feature)) return money.format(value);
-  if (feature === 'time_since_last') return span(value);
-  return Number.isInteger(value) ? whole.format(value) : Number(value).toPrecision(3);
-}
+// Bars start at zero, so they only fit numbers that are not negative.
+const comparable = (r) => r.feature !== 'hour' && typeof r.value === 'number' && r.value >= 0 && r.typical >= 0;
 
 function reasonItem(r) {
   const item = h('li', {}, h('p', {}, capital(r.text)));
-  if (!COMPARABLE.has(r.feature)) return item;
+  if (!comparable(r)) return item;
   const most = Math.max(r.value, r.typical) || 1;
-  const row = (name, value, className) => {
+  const row = (name, value, text, className) => {
     const bar = h('i', { className });
-    bar.style.width = `calc((100% - 110px) * ${value / most})`;
-    return [h('span', {}, name), h('span', { className: 'track' }, bar, valueText(r.feature, value))];
+    bar.style.width = `calc((100% - 130px) * ${value / most})`;
+    return [h('span', {}, name), h('span', { className: 'track' }, bar, text)];
   };
-  item.append(h('div', { className: 'pair' }, ...row('Here', r.value, 'this'), ...row('Typical', r.typical, '')));
+  item.append(h('div', { className: 'pair' }, ...row('Here', r.value, r.value_text, 'this'), ...row('Typical', r.typical, r.typical_text, '')));
   return item;
 }
 
 function showDetail() {
   const a = selected;
   if (!a) {
-    $('detail').replaceChildren(h('h3', {}, 'No alert selected'), h('p', { className: 'lead' }, 'When a payment is flagged, you see here what made it suspicious.'));
+    $('detail').replaceChildren(h('h3', {}, 'No alert selected'), h('p', { className: 'lead' }, `When ${words.events} are flagged, you see here what made them stand out.`));
     return;
   }
-  const facts = [a.metadata?.merchant_category?.replaceAll('_', ' '), a.metadata?.channel, a.metadata?.country].filter(Boolean);
+  const facts = Object.entries(a.metadata ?? {}).filter(([, v]) => v !== 'unknown')
+    .map(([k, v]) => `${useCase.categories[k]?.label ?? k}: ${String(v).replaceAll('_', ' ')}`);
   const answer = answers.get(a.event_id);
   const answering = answer === undefined
     ? [
-      h('p', {}, 'Was it really fraud? Your answer teaches the next model.'),
-      h('button', { className: 'solid', 'data-answer': 'true' }, 'Fraud'),
-      h('button', { className: 'quiet', 'data-answer': 'false' }, 'Not fraud'),
+      h('p', {}, 'Was this a real problem? Your answer teaches the next model.'),
+      h('button', { className: 'solid', 'data-answer': 'true' }, words.confirm),
+      h('button', { className: 'quiet', 'data-answer': 'false' }, words.deny),
     ]
-    : [h('p', { className: 'done' }, `Marked as ${answer ? 'fraud' : 'not fraud'}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
+    : [h('p', { className: 'done' }, `Your answer: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
   $('detail').replaceChildren(
     h('h3', {}, `Why ${a.entity_id.split('|')[0]} was flagged`),
-    h('div', { className: 'meta' }, severityMark(a), h('span', {}, facts.join(', ')),
+    h('div', { className: 'meta' }, severityMark(a), ...facts.map((f) => h('span', {}, f)),
       h('span', {}, when(a.ts)), h('span', {}, `score ${a.score.toFixed(3)}, flagged above ${a.threshold.toFixed(3)}`)),
     a.reasons.length
       ? h('ul', { className: 'reasons' }, ...a.reasons.map(reasonItem))
@@ -297,7 +292,7 @@ function takeAlerts(fresh) {
   waitingAlerts = null;
   $('fresh').hidden = true;
   if (!selected && alerts.length) {
-    selected = alerts.find((a) => a.reasons.some((r) => COMPARABLE.has(r.feature))) ?? alerts[0];
+    selected = alerts.find((a) => a.reasons.some(comparable)) ?? alerts[0];
     showDetail();
   }
   showAlerts();
@@ -328,21 +323,21 @@ const act = (action, text, className = 'quiet', disabled = false) =>
 function steps(model, quality) {
   const reported = quality.models.reduce((n, m) => n + m.known_frauds, 0);
   const needed = service.frauds_needed_to_train;
-  const report = h('li', {}, h('h3', {}, 'Report'), big(whole.format(reported), reported < needed ? `of ${needed} frauds needed` : 'frauds reported'),
-    meter(Math.min(reported, needed), needed, 'Frauds reported'), h('p', {}, 'Mark alerts, and report fraud that was missed.'));
+  const report = h('li', {}, h('h3', {}, 'Report'), big(whole.format(reported), reported < needed ? `of ${needed} reports needed` : `${words.events} reported`),
+    meter(Math.min(reported, needed), needed, `${capital(words.events)} reported`), h('p', {}, `Mark alerts, and report every ${words.problem} that was missed.`));
 
   const ready = reported >= needed;
   const train = h('li', {}, h('h3', {}, 'Train'),
     h('p', {}, model.training ? 'A new model is being trained now.'
-      : ready ? 'There is enough reported fraud to train a model on it.' : 'A fraud model needs more reported fraud. An anomaly model only needs recent payments.'),
-    h('div', { className: 'actions' }, act('train?kind=fraud', 'Train fraud model', 'solid', !ready || model.training),
+      : ready ? `There are enough reports to learn from.` : `To learn, the model needs more reports. An anomaly model only needs recent ${words.events}.`),
+    h('div', { className: 'actions' }, act('train?kind=fraud', 'Train on reports', 'solid', !ready || model.training),
       act('train?kind=anomaly', 'Retrain anomaly model', 'quiet', model.training)));
 
   const compare = h('li', {}, h('h3', {}, 'Compare'));
   if (model.shadow_version === null) {
-    compare.append(h('p', {}, 'No second model is running. After training, it scores every payment too, but its scores are not used.'));
+    compare.append(h('p', {}, `No second model is running. After training, it scores every ${words.event} too, but its scores are not used.`));
   } else {
-    compare.append(big(whole.format(model.events_compared), 'scored by both'), meter(Math.min(model.events_compared, model.events_needed), model.events_needed, 'Payments compared'));
+    compare.append(big(whole.format(model.events_compared), 'scored by both'), meter(Math.min(model.events_compared, model.events_needed), model.events_needed, `${capital(words.events)} compared`));
     const c = model.comparison;
     const line = (name, now, other) => h('tr', {}, h('th', { scope: 'row' }, name), h('td', {}, now), h('td', {}, other));
     if (c) {
@@ -359,7 +354,7 @@ function steps(model, quality) {
     change.append(h('div', { className: 'actions' },
       act('promote', back ? `Go back to version ${model.shadow_version}` : `Use version ${model.shadow_version}`, 'solid', !model.can_promote),
       act('discard', `Discard version ${model.shadow_version}`)));
-    if (!model.can_promote) change.append(h('p', {}, 'Possible once enough payments were compared.'));
+    if (!model.can_promote) change.append(h('p', {}, `Possible once enough ${words.events} were compared.`));
   } else {
     change.append(h('p', {}, 'Nothing switches by itself. You can always go back.'));
   }
@@ -381,9 +376,9 @@ function qualityBars(quality) {
   return [
     h('h3', {}, 'How good each model was, according to the answers'),
     h('div', { className: 'bars' },
-      h('span', { className: 'title corner' }), h('span', { className: 'title' }, 'Reported frauds it flagged'), h('span', { className: 'title' }, 'Checked alerts that were fraud'),
+      h('span', { className: 'title corner' }), h('span', { className: 'title' }, `Reported ${words.events} it flagged`), h('span', { className: 'title' }, 'Checked alerts that were right'),
       ...rows.flatMap((m) => [
-        h('div', { className: 'name' }, h('b', {}, `Version ${m.model_version}`), h('small', {}, plural(m.events, 'payment'))),
+        h('div', { className: 'name' }, h('b', {}, `Version ${m.model_version}`), h('small', {}, `${whole.format(m.events)} ${m.events === 1 ? words.event : words.events}`)),
         bar(m.known_frauds_flagged, m.known_frauds),
         bar(m.known_frauds_flagged, m.alerts_checked),
       ])),
@@ -395,9 +390,9 @@ async function showLearning() {
   $('unlock').hidden = unlocked;
   if (!unlocked) {
     const text = [
-      ['Report', 'Mark alerts as fraud or not fraud, and report fraud that was missed.'],
-      ['Train', `With ${service.frauds_needed_to_train ?? 50} reported frauds, a model can learn what fraud looks like.`],
-      ['Compare', 'The new model scores every payment too, but its scores are not used yet.'],
+      ['Report', `Mark alerts, and report every ${words.problem} that was missed.`],
+      ['Train', `With ${service.frauds_needed_to_train ?? 50} reports, a model can learn what to look for.`],
+      ['Compare', `The new model scores every ${words.event} too, but its scores are not used yet.`],
       ['Switch', 'You decide when the new model takes over, and can always go back.'],
     ];
     $('steps').replaceChildren(...text.map(([t, p]) => h('li', {}, h('h3', {}, t), h('p', {}, p))));
@@ -405,7 +400,9 @@ async function showLearning() {
     return;
   }
   try {
-    const [model, quality] = await Promise.all([source.model(), source.quality()]);
+    const current = source;
+    const [model, quality] = await Promise.all([current.model(), current.quality()]);
+    if (current !== source) return;
     // Do not take a button away from under someone's finger.
     if ($('steps').contains(document.activeElement) && document.activeElement.matches('button:not(:disabled)')) document.activeElement.blur();
     $('steps').replaceChildren(...steps(model, quality));
@@ -481,10 +478,64 @@ function showSource(ok) {
   $('source').querySelector('span').textContent = !ok ? 'No connection' : source.recorded ? 'Recording' : 'Live';
 }
 
+// Everything on the page that depends on what is watched.
+function showUseCase() {
+  const events = capital(words.events);
+  setText('flaggedTitle', `${events} flagged`);
+  setText('flaggedNote', `share of recent ${words.events}`);
+  setText('rateTitle', `${events} per second`);
+  setText('rateChartTitle', `${events} per second`);
+  setText('alertsTitle', `Flagged ${words.events}, and why`);
+  setText('searchLabel', `Find by ${words.entity}`);
+  $('search').placeholder = `Find by ${words.entity}`;
+  setText('driftNote', `how unlike before the ${words.entities} behave`);
+  setText('tryTitle', `Try a ${words.event}`.replace(/ a (?=[aeiou])/, ' an '));
+
+  const field = (label, control) => h('label', {}, capital(label), control);
+  const input = (name, value, more = {}) => h('input', { id: `try_${name}`, name, value, required: true, maxLength: 128, ...more });
+  const choice = (name, values, value) => h('select', { id: `try_${name}`, name }, ...values.map((v) => h('option', { selected: v === value }, v)));
+  $('tryFields').replaceChildren(
+    field(words.entity, input('entity_id', `${words.entity} 001`)),
+    ...Object.entries(useCase.numbers).map(([name, n]) => {
+      const number = h('input', { id: `try_${name}`, name, type: 'number', step: 'any', required: true });
+      Object.assign(number, { min: n.min, max: n.max, value: Math.max(n.min, 10) });
+      return field(n.unit ? `${n.label} (${n.unit})` : n.label, number);
+    }),
+    ...Object.entries(useCase.categories).map(([name, c]) => field(c.label, c.values ? choice(name, c.values, c.default) : input(name, 'test'))),
+    ...Object.entries(useCase.ids).map(([name, i]) => field(i.label, input(name, 'test'))),
+  );
+}
+
+function useSource(next) {
+  source = next;
+  if (source.recorded) {
+    $('notice').hidden = false;
+    setText('about', source.about);
+    for (const b of $('useCases').children) b.setAttribute('aria-pressed', String(b.dataset.recording === source.described.name));
+  }
+  $('try').hidden = source.recorded;
+  setText('learningNote', source.recorded ? 'The buttons work when you run the service yourself.' : '');
+  [samples, alerts, waitingAlerts, selected, words, connected] = [[], [], null, null, null, false];
+  $('fresh').hidden = true;
+  $('list').scrollTop = 0;
+}
+
 async function refreshState() {
-  service = await source.state();
-  if (source.recorded || !connected || !samples.length) {
-    samples = await source.history();
+  if (!words) {
+    const current = source;
+    const described = await current.useCase();
+    if (current !== source) return; // Another recording was chosen in the meantime.
+    [useCase, words] = [described, described.words];
+    showUseCase();
+    showDetail();
+  }
+  const current = source;
+  const state = await current.state();
+  const history = current.recorded || !connected || !samples.length ? await current.history() : null;
+  if (current !== source) return;
+  service = state;
+  if (history) {
+    samples = history;
   } else {
     // The same figures as in /history, so that one request per round is enough.
     const last = samples.at(-1);
@@ -495,6 +546,16 @@ async function refreshState() {
   showStatus();
   showTable();
 }
+
+// Both need the words of the use case, which come with the first state.
+async function refreshAlerts() {
+  if (!words) return;
+  const current = source;
+  const fresh = await current.alerts();
+  if (current === source) takeAlerts(fresh);
+}
+
+const refreshLearning = async () => words && showLearning();
 
 // Repeats a request for as long as the page is open, one at a time.
 async function repeat(work, every) {
@@ -523,6 +584,20 @@ async function repeat(work, every) {
 }
 
 function listen() {
+  $('useCases').addEventListener('click', async (e) => {
+    const name = e.target.closest('button')?.dataset.recording;
+    if (!name || name === source.described.name) return;
+    try {
+      useSource(await openRecording(name));
+    } catch {
+      toast('This recording could not be loaded.');
+      return;
+    }
+    await refreshState();
+    showSource((connected = true));
+    refreshAlerts();
+    refreshLearning();
+  });
   $('severity').addEventListener('click', (e) => {
     const button = e.target.closest('button');
     if (!button) return;
@@ -555,17 +630,14 @@ function listen() {
   });
   $('unlock').addEventListener('click', () => asAdmin(() => source.model()).then(showLearning));
   $('accept').addEventListener('click', async () => {
-    if (await asAdmin(() => source.admin('refresh_reference?reason=accepted_in_dashboard'))) toast('From now on, payments are compared with the current ones.');
+    if (await asAdmin(() => source.admin('refresh_reference?reason=accepted_in_dashboard'))) toast(`From now on, ${words.events} are compared with the current ones.`);
   });
   $('keyCancel').addEventListener('click', () => $('keyDialog').close());
   document.querySelector('.table-view').addEventListener('toggle', showTable);
   $('try').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fields = Object.fromEntries(new FormData(e.target));
-    const event = {
-      ...fields, amount: Number(fields.amount), event_id: `test_${crypto.randomUUID?.() ?? Date.now()}`, ts: Date.now() / 1000,
-      merchant_id: 'm_0001', country: 'US', device_type: 'desktop',
-    };
+    const event = { event_id: `test_${crypto.randomUUID?.() ?? Date.now()}`, ts: Date.now() / 1000 };
+    for (const [name, value] of new FormData(e.target)) event[name] = name in useCase.numbers ? Number(value) : value;
     try {
       const r = await source.score(event);
       const text = r.status !== 'scored' ? 'The model is still learning what is normal. Try again in a few minutes.'
@@ -584,7 +656,11 @@ async function start() {
   listen();
   while (!source) {
     try {
-      source = await connect();
+      const found = await connect();
+      if (found.recorded) {
+        $('useCases').replaceChildren(...RECORDINGS.map((name) => h('button', { 'data-recording': name }, capital(name))));
+      }
+      useSource(found);
     } catch {
       $('source').className = 'source down';
       $('source').querySelector('span').textContent = 'No connection';
@@ -593,16 +669,9 @@ async function start() {
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
   }
-  $('try').hidden = source.recorded;
-  if (source.recorded) {
-    $('notice').hidden = false;
-    $('notice').textContent = source.about;
-    $('learningLead').append(' The buttons work when you run the service yourself.');
-  }
-  showDetail();
   repeat(refreshState, STATE_EVERY_MS);
-  repeat(async () => takeAlerts(await source.alerts()), ALERTS_EVERY_MS);
-  repeat(showLearning, LEARNING_EVERY_MS);
+  repeat(refreshAlerts, ALERTS_EVERY_MS);
+  repeat(refreshLearning, LEARNING_EVERY_MS);
 }
 
 start();
