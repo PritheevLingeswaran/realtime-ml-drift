@@ -1,6 +1,8 @@
 # Realtime ML Drift Detection System
 
-Streaming-first machine learning system for real-time anomaly scoring, drift detection, guarded threshold adaptation, and production-style observability.
+Watches a stream of events, flags what is unusual, says why, learns from people's answers, and notices when
+things change. Made for card payments first, and usable for logins, machines or [your own events](docs/use_cases.md)
+by describing them in one small file.
 
 ![Python](https://img.shields.io/badge/Python-3.11-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-API-009688)
@@ -9,14 +11,15 @@ Streaming-first machine learning system for real-time anomaly scoring, drift det
 ![Prometheus](https://img.shields.io/badge/Prometheus-Metrics-E6522C)
 ![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED)
 
-![The dashboard: a model that learned from reported fraud takes over, and later a change in payments is noticed](docs/images/dashboard.gif)
+![The dashboard watching payments, then logins, then a machine](docs/images/dashboard.gif)
 
-*A recording of the service scoring simulated card payments, sped up. First the model that learned from
-fraud takes over. Then all amounts double, and the service notices. [Open it in your browser](https://realtime-ml-drift.vercel.app).*
+*Recordings of the service with simulated payments, invented logins and real machine readings, sped up. A model
+that learned from reports takes over, and later the service notices a change.
+[Open it in your browser](https://realtime-ml-drift.vercel.app).*
 
 ## The Project in Two Minutes
 
-Payments arrive one by one. For each one, the service decides within about a millisecond whether it looks
+Take card payments. They arrive one by one. For each one, the service decides within about a millisecond whether it looks
 suspicious, and says why.
 
 1. **It scores.** At first nobody knows which payments are fraud, so a model looks for *unusual* ones.
@@ -29,6 +32,13 @@ suspicious, and says why.
 
 On five later months of simulated card payments, the model that learned from feedback found 95% of the
 frauds. The first model found 55%, with about the same number of alerts.
+
+**Not only for payments.** The code does not know what a payment is. A file such as
+[`configs/use_cases/machines.yaml`](configs/use_cases/machines.yaml) names the fields and the words, and features,
+models, reasons and dashboard follow from it. On real sensor data of a metro compressor, a model that learned
+from one air leak found two of the three later ones within an hour.
+
+![The same page for a machine: flagged readings of a compressor, with the values behind them](docs/images/machines.png)
 
 ![Alerts with reasons, and buttons to mark them as fraud or not fraud](docs/images/alerts.png)
 
@@ -154,6 +164,17 @@ with the same hour in the past cut drift alarms from 187 to 5, all in the Christ
 [`docs/evaluation_public_data.md`](docs/evaluation_public_data.md) has the details, tests on real
 payments and orders, and what this does not show.
 
+**On a machine instead of payments.** Seven months of real readings from a compressor on a metro train, with
+four air leaks reported by its operator. The models learned until mid-May, which includes one leak:
+
+| Flagging 3% of the readings | Anomaly model | Learned model |
+| --- | ---: | ---: |
+| Flagged readings that belong to a leak | 4% | 70% |
+| Days per week with a false alert | 6.5 | 0.1 |
+| Later leaks found | flags almost every day, so no use | 2 of 3, each within an hour |
+
+It missed the last and shortest leak completely.
+
 **On our own synthetic drift**, 20 streams per type that were not used for choosing settings:
 
 | Drift | Detected | Recall | Median delay | False alarms |
@@ -171,9 +192,9 @@ API test run on the same machine, so a real network adds to these times.
 
 | What | Result | Command |
 | --- | --- | --- |
-| API, 1 client | p50 `0.7 ms`, p95 `1.2 ms`, p99 `1.5 ms`, `1280` requests/s | `scripts/load_test_api.py` |
+| API, 1 client | p50 `0.7 ms`, p95 `1.3 ms`, p99 `1.5 ms`, `1230` requests/s | `scripts/load_test_api.py` |
 | API, 3 clients | p50 `1.2 ms`, p95 `2.9 ms`, p99 `8 ms`, `1550` requests/s | `scripts/load_test_api.py` |
-| Stream, one event at a time | `4700` events/s, no drops or crashes in 30 seconds | `scripts/soak_test.py --smoke_mode --smoke_seconds 30` |
+| Stream, one event at a time | `4200` events/s, no drops or crashes in 30 seconds | `scripts/soak_test.py --smoke_mode --smoke_seconds 30` |
 
 Before the trees were evaluated together (`src/models/small_batch_forest.py`), the same API test gave
 p50 `2.4 ms` and `410` requests/s. The scores are identical. Remembering every event for feedback costs
@@ -349,6 +370,11 @@ missing. Payments that arrive twice are counted once, as long as their id is rem
 Not on the same stream, because recent history is in memory. Traffic can be split by account, with one
 instance for each part. Sharing the history, for example in Redis, would be the next step.
 
+**Is it only for payments?**
+No. Payments are the use case with the most tests. Logins and machines come with it, and other events need one
+file that describes them, see [`docs/use_cases.md`](docs/use_cases.md). Payment scores stayed identical, to the
+last digit, when the code was made general.
+
 **Why trees and not deep learning?**
 The input is a short table of numbers and categories. Trees are strong there, train in seconds, answer in
 a fraction of a millisecond, and need no GPU.
@@ -368,6 +394,7 @@ a fraction of a millisecond, and need no GPU.
 - **The card history features are untested on real fraud.** The real data has no card ids. The best public
   dataset that has them, IEEE-CIS, needs a Kaggle login.
 - **One instance per stream.** A restart is a short outage.
+- **Logins were tried on invented data only.** Machines were tested on one real compressor.
 - **Reports are trusted.** The model learns wrong things from wrong reports. That is why sending them needs
   the admin key.
 - **Speed was measured on one machine**, without a real network.
@@ -378,4 +405,5 @@ a fraction of a millisecond, and need no GPU.
 - Test on real fraud with card ids (IEEE-CIS)
 - Add richer drift labeling
 - Support automated experiment tracking for benchmark and threshold-sweep runs
+- Test logins on real data
 - Add tested Kubernetes manifests
