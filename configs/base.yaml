@@ -49,6 +49,7 @@ feature_engineering:
   # Idle entities are forgotten after window_seconds. This caps a flood of new ids.
   max_entities: 200000
   features:
+    - amount           # of the event itself; all others describe earlier events
     - cnt_5m
     - amt_sum_5m
     - amt_mean_5m
@@ -65,6 +66,13 @@ model:
     n_estimators: 200
     contamination: 0.02
     random_state: 42
+
+# A second model that scores along without being used, see docs/drift_strategy.md. Nothing is
+# trained or replaced until someone calls POST /admin/model/train and /admin/model/promote.
+shadow_model:
+  train_events: 5000           # the most recent scored events
+  min_shadow_events: 2000      # events to compare before promotion is allowed
+  comparison_events: 5000
 
 drift:
   reference_window_events: 2000
@@ -112,7 +120,13 @@ drift:
   # Checks on raw event fields. They catch what the window features smooth out or never see.
   raw_inputs:
     enabled: true
+    # Traffic follows the clock, so compare each hour with the same hour in the reference:
+    # none | day | week (also separates weekends). "day" and "week" learn for that long first,
+    # and are only useful when a deployment runs for longer than that.
+    cycle: none
     reference_events: 2000
+    reference_cycles: 1        # how many full days or weeks to learn from
+    reference_events_per_hour: 1000
     window_events: 1000
     min_samples: 200
     numeric_fields: [amount]
@@ -124,6 +138,17 @@ drift:
     min_tail_ratio: 3.0
     enter_consecutive: 2
     exit_consecutive: 2
+
+  # The same checks on a longer window. They notice smaller changes, but later, and slow natural
+  # change sets them off too. So this only warns: it does not freeze the threshold.
+  small_drift:
+    enabled: true
+    reference_events: 5000
+    window_events: 5000
+    min_samples: 2500
+    min_ks: 0.05
+    min_psi: 0.02
+    min_tail_ratio: 2.0
 
 adaptation:
   enabled: true

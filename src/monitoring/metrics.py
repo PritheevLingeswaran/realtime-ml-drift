@@ -51,6 +51,9 @@ QUEUE_OVERFLOW_TOTAL.labels(policy="backpressure").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="freeze_adaptation", result="success").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="unfreeze_adaptation", result="success").inc(0)
 ADMIN_ACTIONS_TOTAL.labels(action="refresh_reference", result="success").inc(0)
+for _action in ("train_model", "promote_model", "discard_model"):
+    for _result in ("success", "refused"):
+        ADMIN_ACTIONS_TOTAL.labels(action=_action, result=_result).inc(0)
 
 # ----------------------------
 # Service health
@@ -90,6 +93,8 @@ DRIFT_LATENCY = Histogram(
 
 CURRENT_THRESHOLD = Gauge("current_threshold", "Current anomaly threshold")
 DRIFT_ACTIVE = Gauge("drift_active", "1 if drift suspected, else 0")
+MODEL_VERSION = Gauge("model_version", "Version of the model whose scores are used")
+SMALL_DRIFT_ACTIVE = Gauge("small_drift_active", "1 if the long window shows a smaller change, else 0")
 ANOMALY_RATE = Gauge("anomaly_rate_recent", "Recent anomaly rate (windowed)")
 DRIFT_SCORE = Gauge("drift_score", "Fused drift score at the last evaluation")
 DRIFT_SCORE_THRESHOLD = Gauge("drift_score_threshold", "Drift score needed to raise a drift alert")

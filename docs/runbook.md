@@ -14,6 +14,7 @@ Rules are in `monitoring/alerts.yml`. To be notified, connect an Alertmanager.
 | `EventsDeadLettered` | Read the dead letter topic. The `reason` header says why and `source` gives the original topic, partition and offset. |
 | `ProcessingLagHigh`, `ConsumerLagHigh` | Events arrive faster than they are processed. Check CPU and that `streaming.micro_batch.enabled` is true. |
 | `DriftDetected` | `drift_reasons` in `/state` names the checks. If the change is expected and permanent, call `POST /admin/refresh_reference`. |
+| `SmallDriftDetected` | Not urgent. `small_drift_reasons` in `/state` names the checks. Often it is slow, natural change. If it is expected, call `POST /admin/refresh_reference`. |
 | `AnomalyRateHigh` | Check `/alerts` for a common cause. During drift the threshold is frozen on purpose. |
 
 If an event fails during processing, its whole micro-batch goes to the dead letter topic. Those

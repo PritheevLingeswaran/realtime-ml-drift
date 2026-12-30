@@ -94,6 +94,7 @@ def build_snapshot_payload(state: Any) -> dict[str, Any]:
         "drift": state.drift.snapshot_state(),
         "features": state.featurizer.store.snapshot_state(),
         "scorer": state.scorer.snapshot_state(),
+        "shadow_model": state.models.snapshot_state(),
         "alerts": state.alerts.state_dict(),
         "runtime": {
             # Why: restart recovery should preserve dedupe state so a replay immediately after
@@ -121,6 +122,7 @@ def restore_snapshot_payload(state: Any, payload: dict[str, Any]) -> None:
     state.drift.load_snapshot_state(payload["drift"])
     state.featurizer.store.load_snapshot_state(payload["features"])
     state.scorer.load_snapshot_state(payload["scorer"])
+    state.models.load_snapshot_state(payload["shadow_model"])
     state.alerts.load_state_dict(payload["alerts"])
     runtime = payload["runtime"]
     state.runtime.seen_event_ids.clear()

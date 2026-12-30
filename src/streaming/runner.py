@@ -18,6 +18,7 @@ from src.drift.raw_inputs import RawInputConfig
 from src.feature_engineering.featurizer import Featurizer
 from src.feature_engineering.window_store import EntityWindowStore, WindowConfig
 from src.models.scorer import ModelScorer
+from src.models.shadow import ShadowConfig, ShadowModel
 from src.monitoring import metrics as m
 from src.monitoring.alerts import AlertStore
 from src.monitoring.logger import configure_logging
@@ -66,13 +67,18 @@ class ServiceState:
 
     config: dict[str, Any]
     featurizer: Featurizer
-    scorer: ModelScorer
+    models: ShadowModel
     drift: DriftMonitor
     threshold: ThresholdController
     alerts: AlertStore
     logger: structlog.BoundLogger
     runtime: RuntimeState
     snapshot_store: SnapshotStore | None = None
+
+    @property
+    def scorer(self) -> ModelScorer:
+        """The model whose scores are used."""
+        return self.models.live
 
 
 @dataclass
@@ -359,6 +365,7 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
     state.runtime.restored_at_unix = time.time()
     m.CURRENT_THRESHOLD.set(float(state.threshold.threshold))
     m.MODEL_READY.set(float(state.scorer.ready))
+    m.MODEL_VERSION.set(state.models.live_version)
     m.LAST_SNAPSHOT_TIMESTAMP.set(float(state.runtime.last_snapshot_unix or 0.0))
     state.logger.info("state_restored", snapshot_path=store.path, model_ready=state.scorer.ready)
     return state
@@ -380,12 +387,16 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
 
     # Model scorer
     mcfg = cfg["model"]
-    scorer = ModelScorer(
-        model_type=str(mcfg["type"]),
-        enabled_features=list(fcfg["features"]),
-        warmup_events=int(mcfg["warmup_events"]),
-        iforest_params=mcfg.get("isolation_forest", {}),
-    )
+
+    def new_scorer() -> ModelScorer:
+        return ModelScorer(
+            model_type=str(mcfg["type"]),
+            enabled_features=list(fcfg["features"]),
+            warmup_events=int(mcfg["warmup_events"]),
+            iforest_params=mcfg.get("isolation_forest", {}),
+        )
+
+    models = ShadowModel(new_scorer(), new_scorer, ShadowConfig(**cfg.get("shadow_model", {})))
 
     # Drift
     dcfg = cfg["drift"]
@@ -430,6 +441,10 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
             adwin_enabled=bool(dcfg["prediction_checks"]["adwin"]["enabled"]),
             adwin_delta=float(dcfg["prediction_checks"]["adwin"]["delta"]),
             raw_inputs=RawInputConfig(**dcfg.get("raw_inputs", {})),
+            # Everything that is not set for small drift is the same as for raw inputs.
+            small_drift=RawInputConfig(
+                **{**dcfg.get("raw_inputs", {}), "enabled": False, **dcfg.get("small_drift", {})}
+            ),
         ),
         feature_names=list(fcfg["features"]),
     )
@@ -478,7 +493,7 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
     state = ServiceState(
         config=cfg,
         featurizer=featurizer,
-        scorer=scorer,
+        models=models,
         drift=drift,
         threshold=threshold,
         alerts=alerts,
@@ -490,7 +505,30 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
     m.PROCESSING_LAG_SECONDS.set(0.0)
     m.MAX_PROCESSING_LAG_SECONDS.set(0.0)
     m.MODEL_READY.set(0.0)
+    m.MODEL_VERSION.set(models.live_version)
     return state
+
+
+async def train_shadow_model(state: ServiceState) -> None:
+    """Train on recent events, in another thread so that scoring goes on."""
+    models = state.models
+    x = models.training_data()
+    models.training = True
+    try:
+        scorer = await asyncio.to_thread(models.fit, x)
+    finally:
+        models.training = False
+    models.start_shadow(scorer)
+
+
+def promote_shadow_model(state: ServiceState) -> None:
+    """Use the shadow model from now on. Calling this again goes back to the old one."""
+    shadow_scores = state.models.shadow_scores()
+    state.models.promote()
+    state.threshold.switch_scores(shadow_scores)
+    state.drift.rescore(lambda rows: [score for score, _ in state.scorer.score_batch(rows)])
+    m.MODEL_VERSION.set(state.models.live_version)
+    m.CURRENT_THRESHOLD.set(float(state.threshold.threshold))
 
 
 def _severity(score: float, threshold: float) -> str:
@@ -550,6 +588,7 @@ def _finalize_scored_event(
     m.CURRENT_THRESHOLD.set(float(new_thr))
     m.ANOMALY_RATE.set(float(state.threshold.anomaly_rate()))
     m.DRIFT_ACTIVE.set(1.0 if drift_state.drift_active else 0.0)
+    m.SMALL_DRIFT_ACTIVE.set(1.0 if drift_state.small_drift_active else 0.0)
     m.TRACKED_ENTITIES.set(len(state.featurizer.store))
     if drift_state.adwin_detected:
         m.ADWIN_DETECTIONS_TOTAL.inc()
@@ -628,6 +667,7 @@ def _finalize_scored_event(
         "status": "scored",
         "event_id": e.event_id,
         "score": float(score),
+        "model_version": state.models.live_version,
         "threshold": float(new_thr),
         "is_anomaly": bool(is_anom),
         "drift_active": bool(drift_state.drift_active),
@@ -635,6 +675,8 @@ def _finalize_scored_event(
         "drift_warning_active": bool(drift_state.drift_warning_active),
         "drift_evaluated": bool(drift_state.drift_evaluated),
         "drift_reasons": list(drift_state.drift_reasons),
+        "small_drift_active": bool(drift_state.small_drift_active),
+        "small_drift_reasons": list(drift_state.small_drift_reasons),
         "drift_score": float(drift_state.drift_score),
         "drift_threshold": float(drift_state.drift_threshold),
         "drift_vote_ratio": float(drift_state.vote_ratio),
@@ -730,6 +772,7 @@ async def process_event(
         score, raw = state.scorer.score(feats)
         score_ms = (time.perf_counter() - score_t0) * 1000.0
     m.EVENTS_SCORED.inc()
+    state.models.observe([e.event_id], [feats], [score])
     out = _finalize_scored_event(
         state=state,
         e=e,
@@ -792,6 +835,9 @@ async def process_events_batch(
             score_t0 = time.perf_counter()
             scored = state.scorer.score_batch(score_feats)
             batch_score_ms = (time.perf_counter() - score_t0) * 1000.0
+        state.models.observe(
+            [events[i].event_id for i in score_indices], score_feats, [score for score, _ in scored]
+        )
         for rel_i, (score, raw) in enumerate(scored):
             i = score_indices[rel_i]
             m.EVENTS_SCORED.inc()
@@ -996,6 +1042,7 @@ def state_view(state: ServiceState) -> dict[str, Any]:
     lag_samples = list(state.runtime.lag_samples_seconds)
     return {
         "model_ready": bool(state.scorer.ready),
+        "model_version": state.models.live_version,
         "burn_in_done": bool(state.runtime.burn_in_done),
         "stream_status": state.runtime.stream_status,
         "tracked_entities": len(state.featurizer.store),
@@ -1006,6 +1053,8 @@ def state_view(state: ServiceState) -> dict[str, Any]:
         "drift_warning_active": bool(state.drift.state.drift_warning_active),
         "drift_score": float(state.drift.state.drift_score),
         "drift_reasons": list(state.drift.state.drift_reasons),
+        "small_drift_active": bool(state.drift.state.small_drift_active),
+        "small_drift_reasons": list(state.drift.state.small_drift_reasons),
         "anomaly_rate": float(state.threshold.anomaly_rate()),
         "anomaly_rate_recent": float(state.threshold.anomaly_rate()),
         "queue_depth": float(m.QUEUE_DEPTH._value.get()),

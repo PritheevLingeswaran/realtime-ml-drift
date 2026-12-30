@@ -11,6 +11,7 @@ Fraction = Annotated[float, Field(ge=0, le=1)]
 PositiveInt = Annotated[int, Field(gt=0)]
 NonNegative = Annotated[float, Field(ge=0)]
 FEATURE_NAMES = (
+    "amount",
     "cnt_5m",
     "amt_sum_5m",
     "amt_mean_5m",
@@ -104,6 +105,18 @@ class _IsolationForest(_Section):
     random_state: int
 
 
+class _ShadowModel(_Section):
+    train_events: Annotated[int, Field(ge=100)] = 5000
+    min_shadow_events: Annotated[int, Field(ge=100)] = 2000
+    comparison_events: PositiveInt = 5000
+
+    @model_validator(mode="after")
+    def _promotion_is_possible(self) -> _ShadowModel:
+        if self.min_shadow_events > self.comparison_events:
+            raise ValueError("min_shadow_events must not be larger than comparison_events")
+        return self
+
+
 class _Model(_Section):
     type: Literal["isolation_forest", "zscore"]
     warmup_events: PositiveInt
@@ -132,7 +145,10 @@ class _ScoreWeights(_Section):
 
 class _RawInputs(_Section):
     enabled: bool = False
+    cycle: Literal["none", "day", "week"] = "none"
     reference_events: PositiveInt = 2000
+    reference_cycles: PositiveInt = 1
+    reference_events_per_hour: PositiveInt = 1000
     window_events: PositiveInt = 1000
     min_samples: PositiveInt = 200
     numeric_fields: list[Literal["amount"]] = ["amount"]
@@ -149,6 +165,22 @@ class _RawInputs(_Section):
 
     @model_validator(mode="after")
     def _window_can_be_judged(self) -> _RawInputs:
+        if self.min_samples > self.window_events:
+            raise ValueError("min_samples must not be larger than window_events")
+        return self
+
+
+class _SmallDrift(_Section):
+    enabled: bool = False
+    reference_events: PositiveInt = 5000
+    window_events: PositiveInt = 5000
+    min_samples: PositiveInt = 2500
+    min_ks: Fraction = 0.05
+    min_psi: NonNegative = 0.02
+    min_tail_ratio: Annotated[float, Field(ge=1)] = 2.0
+
+    @model_validator(mode="after")
+    def _window_can_be_judged(self) -> _SmallDrift:
         if self.min_samples > self.window_events:
             raise ValueError("min_samples must not be larger than window_events")
         return self
@@ -186,6 +218,7 @@ class _Drift(_Section):
     feature_checks: _FeatureChecks
     prediction_checks: _PredictionChecks
     raw_inputs: _RawInputs = _RawInputs()
+    small_drift: _SmallDrift = _SmallDrift()
 
     @model_validator(mode="after")
     def _window_can_be_judged(self) -> _Drift:
@@ -271,6 +304,7 @@ class _Config(_Section):
     streaming: _Streaming
     feature_engineering: _Features
     model: _Model
+    shadow_model: _ShadowModel = _ShadowModel()
     drift: _Drift
     adaptation: _Adaptation
     monitoring: _Monitoring

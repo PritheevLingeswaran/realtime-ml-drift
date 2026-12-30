@@ -18,6 +18,7 @@ tests:
       - { series: 'dlq_count_total{instance="a"}', values: "0x80" }
       - { series: 'processing_lag_seconds{instance="a"}', values: "0x80" }
       - { series: 'drift_active{instance="a"}', values: "0x80" }
+      - { series: 'small_drift_active{instance="a"}', values: "0x80" }
       - { series: 'anomaly_rate_recent{instance="a"}', values: "0.01x80" }
     promql_expr_test:
       - expr: ALERTS
@@ -38,6 +39,7 @@ tests:
       - { series: 'consumer_lag{instance="a",topic="t",partition="0"}', values: "6000x80" }
       - { series: 'consumer_lag{instance="a",topic="t",partition="1"}', values: "6000x80" }
       - { series: 'drift_active{instance="a"}', values: "1x80" }
+      - { series: 'small_drift_active{instance="a"}', values: "1x80" }
       - { series: 'anomaly_rate_recent{instance="a"}', values: "0.2x80" }
     promql_expr_test:
       - expr: count by (alertname) (ALERTS{alertstate="firing"})
@@ -53,3 +55,16 @@ tests:
           - { labels: '{alertname="ConsumerLagHigh"}', value: 1 }
           - { labels: '{alertname="DriftDetected"}', value: 1 }
           - { labels: '{alertname="AnomalyRateHigh"}', value: 1 }
+
+  - name: small drift alone gives only a low-priority alert, and only when it lasts
+    interval: 1m
+    input_series:
+      - { series: 'drift_active{instance="a"}', values: "0x60" }
+      - { series: 'small_drift_active{instance="a"}', values: "1x60" }
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 29m
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 31m
+        exp_samples:
+          - { labels: '{alertname="SmallDriftDetected",severity="info"}', value: 1 }

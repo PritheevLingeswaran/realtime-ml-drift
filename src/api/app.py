@@ -6,6 +6,7 @@ import hmac
 import os
 import time
 from collections.abc import AsyncIterator
+from typing import Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -17,6 +18,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from starlette.responses import FileResponse, Response
 
 from src.api.middleware import RateLimiter, RequestLimitsMiddleware
+from src.models.shadow import ModelActionError
 from src.monitoring import metrics as m
 from src.schemas.event_schema import Event
 from src.streaming.runner import (
@@ -24,9 +26,11 @@ from src.streaming.runner import (
     build_state,
     is_from_the_future,
     process_event,
+    promote_shadow_model,
     run_stream_forever,
     save_final_snapshot,
     state_view,
+    train_shadow_model,
 )
 from src.utils.config_schema import admin_api_key, check_production_safety, client_api_key
 
@@ -222,6 +226,48 @@ def create_app(config_path: str | None = None) -> FastAPI:
             reason=reason,
         )
         return {"status": "ok", "reference_refreshed": True, "actor": actor, "reason": reason}
+
+    def model_report() -> dict:
+        return state.models.report(float(state.threshold.threshold), state.threshold.threshold_for)
+
+    @app.get("/admin/model")
+    async def get_model(x_api_key: str | None = Header(default=None)) -> dict:
+        """Compare the model in use with the shadow model."""
+        _require_admin_key(state, x_api_key)
+        return model_report()
+
+    @app.post("/admin/model/{action}")
+    async def change_model(
+        action: Literal["train", "promote", "discard"],
+        x_api_key: str | None = Header(default=None),
+        x_admin_actor: str | None = Header(default=None),
+        reason: str = Query(default="manual_model_change"),
+    ) -> dict:
+        """train a shadow model, promote it (again: go back to the old model), or discard it."""
+        _require_admin_key(state, x_api_key)
+        actor = x_admin_actor or "unknown"
+        try:
+            if action == "train":
+                await train_shadow_model(state)
+            elif action == "promote":
+                promote_shadow_model(state)
+            else:
+                state.models.discard()
+        except ModelActionError as ex:
+            m.ADMIN_ACTIONS_TOTAL.labels(action=f"{action}_model", result="refused").inc()
+            raise HTTPException(status_code=409, detail=str(ex)) from ex
+        m.ADMIN_ACTIONS_TOTAL.labels(action=f"{action}_model", result="success").inc()
+        report = model_report()
+        state.logger.info(
+            "admin_action",
+            audit_type="admin",
+            action=f"{action}_model",
+            actor=actor,
+            reason=reason,
+            live_version=report["live_version"],
+            shadow_version=report["shadow_version"],
+        )
+        return {"status": "ok", "actor": actor, "reason": reason, **report}
 
     @app.get("/alerts", dependencies=[Depends(client_key)])
     async def alerts(limit: int = Query(default=200, ge=1)) -> list[dict]:

@@ -131,10 +131,12 @@ class EntityWindowStore:
         """Compute features for event e using window that includes e.
 
         Safety behavior is preserved: if the most recent event is the current event,
-        features are computed on strictly prior events only.
+        window features are computed on strictly prior events only. "amount" is the event's own.
         """
         window = float(self.cfg.window_seconds)
         empty = {
+            # Without this, an unusual amount could only raise the score of the next event.
+            "amount": float(e.amount),
             "cnt_5m": 0.0,
             "amt_sum_5m": 0.0,
             "amt_mean_5m": 0.0,
@@ -172,6 +174,7 @@ class EntityWindowStore:
         variance_times_cnt_squared = cnt * sumsq_units - sum_units * sum_units
         dur = max(1.0, e.ts - st.events[0].ts)
         return {
+            "amount": float(e.amount),
             "cnt_5m": float(cnt),
             "amt_sum_5m": sum_units / _SCALE,
             "amt_mean_5m": sum_units / (cnt * _SCALE),

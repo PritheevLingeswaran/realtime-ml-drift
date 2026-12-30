@@ -71,6 +71,13 @@ groups:
         annotations:
           summary: Live data differs from the reference. See drift_check_triggered for the cause.
 
+      - alert: SmallDriftDetected
+        expr: small_drift_active == 1 and drift_active == 0
+        for: 30m
+        labels: { severity: info }
+        annotations:
+          summary: Live data has changed a little. Look at it during working hours.
+
       - alert: AnomalyRateHigh
         # The target is 1%.
         expr: anomaly_rate_recent > 0.05

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import random
 
 from scripts.evaluate_drift_scenarios import make_events
+from src.schemas.event_schema import Event
 from src.streaming.runner import build_state, process_events_batch
 
 
@@ -28,3 +30,29 @@ def test_new_category_raises_drift_and_warm_traffic_still_alerts() -> None:
     assert restored.drift.state.drift_active is True
     # A restored raw verdict must not be mistaken for a window-feature verdict.
     assert restored.drift._window_active is False
+
+
+def test_unusual_amount_raises_the_score_of_the_payment_itself() -> None:
+    state = build_state("configs/base.yaml", allow_restore=False)
+    rng = random.Random(1)
+
+    def event(i: int, amount: float) -> Event:
+        return Event(
+            event_id=str(i),
+            ts=1000.0 + i,
+            entity_id=str(i % 20),
+            amount=amount,
+            merchant_id=rng.choice("mn"),
+            merchant_category="food",
+            country="US",
+            channel="web",
+        )
+
+    history = [event(i, rng.lognormvariate(3.0, 0.4)) for i in range(2500)]
+    asyncio.run(process_events_batch(state, history, source="test"))
+    assert state.scorer.ready
+    # The same place in the stream for the same entity: only the amount differs.
+    store = state.featurizer.store
+    usual, unusual = (store.compute_features(event(2500, amount)) for amount in (20.0, 2000.0))
+    scores = [score for score, _ in state.scorer.score_batch([usual, unusual])]
+    assert scores[1] > scores[0]

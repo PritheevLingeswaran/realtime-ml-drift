@@ -50,18 +50,22 @@ class ModelScorer:
             return
         self._warm_X.append(self._vec(feats))
         if len(self._warm_X) >= self.warmup_events:
-            x = np.vstack(self._warm_X)
-            self.model.fit(x)
-            raw = self.model.score(x)
-
-            # If IsolationForest: raw higher => normal; invert to anomaly-like
-            if self.model_type == "isolation_forest":
-                raw = -raw
-
-            self.normalizer.fit(raw)
-            self._train_X = x
-            self._ready = True
+            self.fit(np.vstack(self._warm_X))
             self._warm_X.clear()
+
+    def fit(self, x: np.ndarray) -> None:
+        """Fit the model and the score scale on one row per event."""
+        x = np.clip(np.nan_to_num(x, nan=0.0, posinf=1e6, neginf=-1e6), -1e6, 1e6)
+        self.model.fit(x)
+        raw = self.model.score(x)
+
+        # If IsolationForest: raw higher => normal; invert to anomaly-like
+        if self.model_type == "isolation_forest":
+            raw = -raw
+
+        self.normalizer.fit(raw)
+        self._train_X = x
+        self._ready = True
 
     def score(self, feats: dict[str, float]) -> tuple[float, float]:
         """Return (normalized_score, raw_score_anomaly_like)."""

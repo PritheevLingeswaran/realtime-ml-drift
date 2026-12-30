@@ -27,3 +27,6 @@ Thumbs.db
 
 # Secrets
 .env
+
+# Downloaded by scripts/evaluate_public_data.py
+data/external/

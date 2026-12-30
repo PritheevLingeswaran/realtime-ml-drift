@@ -44,6 +44,9 @@ class ThresholdController:
             else max(1, int(cfg.history_window_size))
         )
         self._scores: deque[float] = deque(maxlen=history_window_size)
+        # How many of the scores reach _counted_threshold, so that nobody has to count per event.
+        self._above = 0
+        self._counted_threshold: float | None = None
         self._last_change_ts: float = 0.0
         self._last_logged_threshold: float = float(cfg.initial_threshold)
         self._last_log_ts: float = 0.0
@@ -62,7 +65,7 @@ class ThresholdController:
     def update(self, score: float, ts: float, drift_active: bool) -> float:
         # Safety: NaN/inf scores corrupt quantile adaptation and can collapse threshold.
         if np.isfinite(score):
-            self._scores.append(float(score))
+            self._add_score(float(score))
         self._update_tick += 1
         if not self.cfg.enabled:
             return self.threshold
@@ -128,14 +131,32 @@ class ThresholdController:
 
         return self.threshold
 
+    def _add_score(self, score: float) -> None:
+        if self._counted_threshold is not None:
+            if len(self._scores) == self._scores.maxlen:
+                self._above -= self._scores[0] >= self._counted_threshold
+            self._above += score >= self._counted_threshold
+        self._scores.append(score)
+
+    def threshold_for(self, scores: list[float]) -> float:
+        """Threshold that flags the target share of these scores, within the configured limits."""
+        proposed = float(np.quantile(scores, 1.0 - float(self.cfg.target_anomaly_rate)))
+        return min(float(self.cfg.max_threshold), max(float(self.cfg.min_threshold), proposed))
+
+    def switch_scores(self, scores: list[float]) -> None:
+        """Continue with another model. Its scores have another scale, so the old ones are useless."""
+        self._scores.clear()
+        self._counted_threshold = None
+        self._scores.extend(scores)
+        self.threshold = self.threshold_for(scores)
+
     def anomaly_rate(self) -> float:
         if not self._scores:
             return 0.0
-        arr = np.array(self._scores, dtype=float)
-        arr = arr[np.isfinite(arr)]
-        if len(arr) == 0:
-            return 0.0
-        return float(np.mean(arr >= self.threshold))
+        if self._counted_threshold != self.threshold:
+            self._counted_threshold = self.threshold
+            self._above = sum(s >= self.threshold for s in self._scores)
+        return self._above / len(self._scores)
 
     def stats(self) -> dict[str, int | float]:
         return {
@@ -183,6 +204,7 @@ class ThresholdController:
     def load_snapshot_state(self, state: dict[str, object]) -> None:
         self.threshold = float(state.get("threshold", self.threshold))
         self._scores.clear()
+        self._counted_threshold = None
         for s in state.get("scores", []):  # type: ignore[union-attr]
             if np.isfinite(float(s)):
                 self._scores.append(float(s))
