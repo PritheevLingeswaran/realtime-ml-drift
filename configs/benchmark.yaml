@@ -27,7 +27,7 @@ feature_engineering:
   burn_in_seconds: 0
   # Left out: time_since_last. The recording has no realistic time gaps, so that feature would
   # only separate first-time entities from all others.
-  features: [cnt_5m, amt_sum_5m, amt_mean_5m, amt_std_5m, uniq_merchant_5m, uniq_country_5m, rate_per_min]
+  features: [count, amount_sum, amount_mean, amount_std, unique_merchant_id, unique_country, rate_per_min]
 
 monitoring:
   logging:
