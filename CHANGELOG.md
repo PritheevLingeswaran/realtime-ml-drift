@@ -37,6 +37,11 @@
 - Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
+### Live data
+- `configs/live_wikipedia.yaml` follows English Wikipedia live and learns from edits that editors undo.
+- Add `scripts/evaluate_wikipedia.py` and its results, and a recording for the public dashboard.
+- A use case can have a `link`, so that an alert leads to the event. Slow streams are shown per minute.
+
 ### Any kind of event
 - `USE_CASE` or `use_case` chooses what the events are about: `payments`, `logins`, `machines`, or
   [your own file](docs/use_cases.md). Payment scores are identical to before.
