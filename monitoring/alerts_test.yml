@@ -1,0 +1,70 @@
+# Run: promtool test rules monitoring/alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: healthy service without a stream raises nothing
+    interval: 15s
+    input_series:
+      - { series: 'up{job="realtime-ml-drift",instance="a"}', values: "1x80" }
+      - { series: 'stream_up{instance="a"}', values: "0x80" }
+      - { series: 'stream_restarts_total{instance="a"}', values: "0x80" }
+      - { series: 'events_ingested_total{instance="a",source="api"}', values: "0+100x80" }
+      - { series: 'last_snapshot_timestamp_seconds{instance="a"}', values: "1+15x80" }
+      - { series: 'errors_total{instance="a",component="snapshot"}', values: "0x80" }
+      - { series: 'dropped_events_total{instance="a"}', values: "0x80" }
+      - { series: 'dlq_count_total{instance="a"}', values: "0x80" }
+      - { series: 'processing_lag_seconds{instance="a"}', values: "0x80" }
+      - { series: 'drift_active{instance="a"}', values: "0x80" }
+      - { series: 'small_drift_active{instance="a"}', values: "0x80" }
+      - { series: 'anomaly_rate_recent{instance="a"}', values: "0.01x80" }
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 20m
+
+  - name: every problem raises its alert
+    interval: 15s
+    input_series:
+      - { series: 'up{job="realtime-ml-drift",instance="b"}', values: "0x80" }
+      - { series: 'stream_up{instance="a"}', values: "0x80" }
+      - { series: 'stream_restarts_total{instance="a"}', values: "1x80" }
+      - { series: 'events_ingested_total{instance="a",source="stream"}', values: "0+100x80" }
+      - { series: 'last_snapshot_timestamp_seconds{instance="a"}', values: "1x80" }
+      - { series: 'errors_total{instance="a",component="snapshot"}', values: "0+1x80" }
+      - { series: 'dropped_events_total{instance="a"}', values: "0+1x80" }
+      - { series: 'dlq_count_total{instance="a"}', values: "0+1x80" }
+      - { series: 'processing_lag_seconds{instance="a"}', values: "9x80" }
+      - { series: 'consumer_lag{instance="a",topic="t",partition="0"}', values: "6000x80" }
+      - { series: 'consumer_lag{instance="a",topic="t",partition="1"}', values: "6000x80" }
+      - { series: 'drift_active{instance="a"}', values: "1x80" }
+      - { series: 'small_drift_active{instance="a"}', values: "1x80" }
+      - { series: 'anomaly_rate_recent{instance="a"}', values: "0.2x80" }
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 20m
+        exp_samples:
+          - { labels: '{alertname="ServiceDown"}', value: 1 }
+          - { labels: '{alertname="StreamDown"}', value: 1 }
+          - { labels: '{alertname="InternalErrors"}', value: 1 }
+          - { labels: '{alertname="SnapshotStale"}', value: 1 }
+          - { labels: '{alertname="EventsDropped"}', value: 1 }
+          - { labels: '{alertname="EventsDeadLettered"}', value: 1 }
+          - { labels: '{alertname="ProcessingLagHigh"}', value: 1 }
+          - { labels: '{alertname="ConsumerLagHigh"}', value: 1 }
+          - { labels: '{alertname="DriftDetected"}', value: 1 }
+          - { labels: '{alertname="AnomalyRateHigh"}', value: 1 }
+
+  - name: small drift alone gives only a low-priority alert, and only when it lasts
+    interval: 1m
+    input_series:
+      - { series: 'drift_active{instance="a"}', values: "0x60" }
+      - { series: 'small_drift_active{instance="a"}', values: "1x60" }
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 29m
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 31m
+        exp_samples:
+          - { labels: '{alertname="SmallDriftDetected",severity="info"}', value: 1 }

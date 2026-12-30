@@ -1,0 +1,47 @@
+{
+  "dataset": "cards",
+  "part": "test",
+  "config": "configs/public_cards.yaml",
+  "events": 407051,
+  "events_scored": 402463,
+  "days_scored": 159.7,
+  "drift": {
+    "alarms": 5,
+    "alarms_per_day": 0.03131452731663351,
+    "share_of_checks_active": 0.18581418581418582,
+    "reasons": {
+      "window_features": 372
+    },
+    "first_alarms": [
+      "2012-11-30 20:08: window_features",
+      "2012-12-07 18:24: window_features",
+      "2012-12-14 21:16: window_features",
+      "2012-12-22 00:06: window_features",
+      "2012-12-28 23:02: window_features"
+    ]
+  },
+  "small_drift_warnings": {
+    "count": 0,
+    "share_of_checks_active": 0.0
+  },
+  "anomaly_alert_rate": 0.012430956386052879,
+  "fraud_rate": 0.005481249208001729,
+  "service": {
+    "alerts": 5003,
+    "alert_rate": 0.012430956386052879,
+    "precision": 0.25024985008994605,
+    "recall": 0.5675430643699003,
+    "cards_with_fraud": 228,
+    "cards_caught": 210,
+    "average_precision": 0.2513719476186086
+  },
+  "largest_amounts_rule": {
+    "alerts": 5003,
+    "alert_rate": 0.012430956386052879,
+    "precision": 0.2230661603038177,
+    "recall": 0.5058930190389845,
+    "cards_with_fraud": 228,
+    "cards_caught": 222,
+    "average_precision": 0.186895303217317
+  }
+}

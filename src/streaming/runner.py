@@ -2,20 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import structlog
 
 from src.drift.adaptation import AdaptationConfig, ThresholdController
 from src.drift.monitor import DriftConfig, DriftMonitor
-from src.feature_engineering.featurizer import Featurizer
+from src.drift.raw_inputs import RawInputConfig
+from src.feature_engineering.featurizer import CATEGORY_FIELDS, Featurizer, Row, with_context
 from src.feature_engineering.window_store import EntityWindowStore, WindowConfig
+from src.feedback.store import FeedbackConfig, FeedbackStore
+from src.models.errors import ModelActionError
+from src.models.explain import explain, summary
+from src.models.fraud_model import train_and_test
 from src.models.scorer import ModelScorer
+from src.models.shadow import Scorer, ShadowConfig, ShadowModel
 from src.monitoring import metrics as m
 from src.monitoring.alerts import AlertStore
 from src.monitoring.logger import configure_logging
@@ -27,7 +34,10 @@ from src.streaming.state_store import (
     restore_snapshot_payload,
 )
 from src.utils.config import load_config
+from src.utils.config_schema import check_production_safety, is_production, validate_config
 from src.utils.ids import stable_id
+
+STOP_TIMEOUT_S = 5.0
 
 
 @dataclass
@@ -38,6 +48,7 @@ class RuntimeState:
     restored: bool = False
     restored_at_unix: float | None = None
     last_snapshot_unix: float | None = None
+    last_snapshot_attempt_unix: float | None = None
     lag_circuit_open: bool = False
     lag_samples_seconds: deque[float] = field(default_factory=lambda: deque(maxlen=5000))
     queue_depth_samples: deque[float] = field(default_factory=lambda: deque(maxlen=5000))
@@ -47,7 +58,11 @@ class RuntimeState:
     overload_alert_emitted: bool = False
     duplicate_events_total: int = 0
     processed_events_total: int = 0
-    first_event_ts: float | None = None
+    # Burn-in tracking, see _in_burn_in.
+    last_event_ts: float | None = None
+    burn_in_start_ts: float | None = None
+    burn_in_done: bool = False
+    stream_status: str = "stopped"
 
 
 @dataclass
@@ -56,13 +71,19 @@ class ServiceState:
 
     config: dict[str, Any]
     featurizer: Featurizer
-    scorer: ModelScorer
+    models: ShadowModel
+    feedback: FeedbackStore
     drift: DriftMonitor
     threshold: ThresholdController
     alerts: AlertStore
     logger: structlog.BoundLogger
     runtime: RuntimeState
     snapshot_store: SnapshotStore | None = None
+
+    @property
+    def scorer(self) -> Scorer:
+        """The model whose scores are used."""
+        return self.models.live
 
 
 @dataclass
@@ -74,13 +95,10 @@ class MicroBatchConfig:
 
 @dataclass
 class QueueItem:
-    event: Event
+    event: Event | None  # None: nothing to process, only acknowledge.
     ingest_wall_ts: float
     on_success: Callable[[], Awaitable[None]] | None = None
-
-
-async def _noop_async() -> None:
-    return
+    on_failure: Callable[[str], Awaitable[None]] | None = None
 
 
 def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
@@ -122,6 +140,12 @@ def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
                 group_id=str(kcfg["group_id"]),
                 dlq_topic=str(kcfg.get("dlq_topic")) if kcfg.get("dlq_topic") else None,
                 poll_timeout_ms=int(kcfg.get("poll_timeout_ms", 500)),
+                commit_interval_ms=int(kcfg.get("commit_interval_ms", 1000)),
+                security_protocol=str(kcfg.get("security_protocol", "PLAINTEXT")),
+                sasl_mechanism=kcfg.get("sasl_mechanism"),
+                # Secrets come from the environment only, never from config files.
+                username=os.environ.get("KAFKA_USERNAME"),
+                password=os.environ.get("KAFKA_PASSWORD"),
             )
         )
         return src, True
@@ -264,11 +288,44 @@ def _try_snapshot(state: ServiceState) -> None:
     now = time.time()
     if (state.runtime.processed_events_total % max(1, check_interval_events)) != 0:
         return
-    if state.runtime.last_snapshot_unix is not None and (now - state.runtime.last_snapshot_unix) < interval_s:
+    last_attempt = state.runtime.last_snapshot_attempt_unix
+    if last_attempt is not None and (now - last_attempt) < interval_s:
         return
-    payload = build_snapshot_payload(state)
-    store.save(payload)
-    state.runtime.last_snapshot_unix = now
+    # Set before saving, so that a failing disk is retried once per interval, not on every event.
+    state.runtime.last_snapshot_attempt_unix = now
+
+    def _on_done(error: BaseException | None) -> None:
+        _record_snapshot_result(state, error)
+
+    try:
+        store.save_in_background(build_snapshot_payload(state), _on_done)
+    except Exception as ex:  # noqa: BLE001 - a snapshot problem must never stop scoring.
+        _record_snapshot_result(state, ex)
+
+
+def _record_snapshot_result(state: ServiceState, error: BaseException | None) -> None:
+    if error is None:
+        state.runtime.last_snapshot_unix = time.time()
+        m.LAST_SNAPSHOT_TIMESTAMP.set(time.time())
+        return
+    m.ERRORS_TOTAL.labels(component="snapshot").inc()
+    state.logger.error("snapshot_failed", error=str(error))
+
+
+def save_final_snapshot(state: ServiceState) -> None:
+    """Save state on shutdown, so that a normal restart loses nothing."""
+    state.feedback.close()
+    store = state.snapshot_store
+    if store is None:
+        return
+    store.close()
+    try:
+        store.save(build_snapshot_payload(state))
+    except Exception as ex:  # noqa: BLE001
+        _record_snapshot_result(state, ex)
+        return
+    _record_snapshot_result(state, None)
+    state.logger.info("final_snapshot_saved", path=store.path)
 
 
 def _should_sample_threshold_log(state: ServiceState, event_id: str) -> bool:
@@ -284,8 +341,43 @@ def _should_sample_threshold_log(state: ServiceState, event_id: str) -> bool:
 
 def build_state(config_path: str | None, *, allow_restore: bool | None = None) -> ServiceState:
     cfg = load_config(config_path).raw
-
+    validate_config(cfg)
     configure_logging(level=str(cfg["monitoring"]["log_level"]))
+
+    state = _build_clean_state(cfg)
+    should_restore = bool(cfg.get("state", {}).get("restore_on_startup", True))
+    if allow_restore is not None:
+        should_restore = bool(allow_restore)
+    store = state.snapshot_store
+    if store is None or not should_restore:
+        return state
+
+    try:
+        payload = store.load()
+        if payload is None:
+            return state
+        restore_snapshot_payload(state, payload)
+    except Exception as ex:  # noqa: BLE001
+        # Start over instead of running on state that may be half loaded.
+        state.logger.error("state_restore_failed", error=str(ex), snapshot_path=store.path)
+        m.ERRORS_TOTAL.labels(component="snapshot").inc()
+        try:
+            store.set_aside()
+        except OSError as move_error:
+            state.logger.error("snapshot_set_aside_failed", error=str(move_error))
+        return _build_clean_state(cfg)
+
+    state.runtime.restored = True
+    state.runtime.restored_at_unix = time.time()
+    m.CURRENT_THRESHOLD.set(float(state.threshold.threshold))
+    m.MODEL_READY.set(float(state.scorer.ready))
+    m.MODEL_VERSION.set(state.models.live_version)
+    m.LAST_SNAPSHOT_TIMESTAMP.set(float(state.runtime.last_snapshot_unix or 0.0))
+    state.logger.info("state_restored", snapshot_path=store.path, model_ready=state.scorer.ready)
+    return state
+
+
+def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
     logger = structlog.get_logger()
 
     # Featurizer
@@ -294,18 +386,23 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
         WindowConfig(
             window_seconds=int(fcfg["window_seconds"]),
             max_events_per_entity=int(fcfg["max_events_per_entity"]),
+            max_entities=int(fcfg.get("max_entities", 200_000)),
         )
     )
     featurizer = Featurizer(store=store, enabled_features=list(fcfg["features"]))
 
     # Model scorer
     mcfg = cfg["model"]
-    scorer = ModelScorer(
-        model_type=str(mcfg["type"]),
-        enabled_features=list(fcfg["features"]),
-        warmup_events=int(mcfg["warmup_events"]),
-        iforest_params=mcfg.get("isolation_forest", {}),
-    )
+
+    def new_scorer() -> ModelScorer:
+        return ModelScorer(
+            model_type=str(mcfg["type"]),
+            enabled_features=list(fcfg["features"]),
+            warmup_events=int(mcfg["warmup_events"]),
+            iforest_params=mcfg.get("isolation_forest", {}),
+        )
+
+    models = ShadowModel(new_scorer(), new_scorer, ShadowConfig(**cfg.get("shadow_model", {})))
 
     # Drift
     dcfg = cfg["drift"]
@@ -349,6 +446,11 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
             critical_consecutive=int(dcfg.get("critical_consecutive", 2)),
             adwin_enabled=bool(dcfg["prediction_checks"]["adwin"]["enabled"]),
             adwin_delta=float(dcfg["prediction_checks"]["adwin"]["delta"]),
+            raw_inputs=RawInputConfig(**dcfg.get("raw_inputs", {})),
+            # Everything that is not set for small drift is the same as for raw inputs.
+            small_drift=RawInputConfig(
+                **{**dcfg.get("raw_inputs", {}), "enabled": False, **dcfg.get("small_drift", {})}
+            ),
         ),
         feature_names=list(fcfg["features"]),
     )
@@ -381,12 +483,24 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
         max_size=int(cfg["monitoring"]["alert_buffer_size"]),
         sink_path=sink,
         dedupe_size=int(cfg.get("streaming", {}).get("idempotency", {}).get("dedupe_cache_size", 200000)),
+        max_sink_bytes=int(cfg["monitoring"].get("alert_sink_max_bytes", 50_000_000)),
     )
 
     snapshot_store: SnapshotStore | None = None
     if bool(cfg.get("state", {}).get("snapshot", {}).get("enabled", True)):
         path = str(cfg.get("state", {}).get("snapshot", {}).get("path", "data/processed/state/snapshot.json"))
         snapshot_store = SnapshotStore(path=path)
+
+    def feedback_failed(error: Exception) -> None:
+        m.ERRORS_TOTAL.labels(component="feedback").inc()
+        logger.error("feedback_store_failed", error=str(error))
+
+    feedback_path = None
+    if snapshot_store is not None:
+        feedback_path = os.path.splitext(snapshot_store.path)[0] + ".feedback.db"
+    feedback = FeedbackStore(
+        FeedbackConfig(path=feedback_path, **cfg.get("feedback", {})), on_error=feedback_failed
+    )
 
     runtime = _build_runtime(cfg)
 
@@ -396,7 +510,8 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
     state = ServiceState(
         config=cfg,
         featurizer=featurizer,
-        scorer=scorer,
+        models=models,
+        feedback=feedback,
         drift=drift,
         threshold=threshold,
         alerts=alerts,
@@ -407,24 +522,47 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
     _record_queue_depth(state, 0)
     m.PROCESSING_LAG_SECONDS.set(0.0)
     m.MAX_PROCESSING_LAG_SECONDS.set(0.0)
-
-    # Best-effort restore.
-    should_restore = bool(cfg.get("state", {}).get("restore_on_startup", True))
-    if allow_restore is not None:
-        should_restore = bool(allow_restore)
-    if snapshot_store is not None and should_restore:
-        try:
-            payload = snapshot_store.load()
-            if payload:
-                restore_snapshot_payload(state, payload)
-                state.runtime.restored = True
-                state.runtime.restored_at_unix = time.time()
-                state.runtime.last_snapshot_unix = float(payload.get("saved_at_unix", time.time()))
-                state.logger.info("state_restored", snapshot_path=snapshot_store.path)
-        except Exception as ex:  # noqa: BLE001
-            state.logger.error("state_restore_failed", error=str(ex))
-
+    m.MODEL_READY.set(0.0)
+    m.MODEL_VERSION.set(models.live_version)
     return state
+
+
+async def train_shadow_model(
+    state: ServiceState, kind: Literal["anomaly", "fraud"] = "anomaly"
+) -> None:
+    """Train in another thread, so that scoring goes on.
+
+    anomaly: learn what is usual from recent events. fraud: learn from POST /feedback.
+    """
+    models = state.models
+    if models.training:
+        raise ModelActionError("training is already running")
+
+    def train_fraud_model() -> Scorer:
+        numeric = [*state.featurizer.enabled_features, "hour"]
+        data = state.feedback.training_data(required=[*numeric, *CATEGORY_FIELDS])
+        return train_and_test(data, numeric, state.feedback.cfg.min_frauds)
+
+    models.training = True
+    try:
+        if kind == "fraud":
+            state.feedback.flush()
+            scorer: Scorer = await asyncio.to_thread(train_fraud_model)
+        else:
+            scorer = await asyncio.to_thread(models.fit_anomaly_model, models.training_data())
+    finally:
+        models.training = False
+    models.start_shadow(scorer)
+
+
+def promote_shadow_model(state: ServiceState) -> None:
+    """Use the shadow model from now on. Calling this again goes back to the old one."""
+    shadow_scores = state.models.shadow_scores()
+    state.models.promote()
+    state.threshold.switch_scores(shadow_scores)
+    state.drift.rescore(lambda rows: [score for score, _ in state.scorer.score_batch(rows)])
+    m.MODEL_VERSION.set(state.models.live_version)
+    m.CURRENT_THRESHOLD.set(float(state.threshold.threshold))
 
 
 def _severity(score: float, threshold: float) -> str:
@@ -438,7 +576,7 @@ def _severity(score: float, threshold: float) -> str:
 def _finalize_scored_event(
     state: ServiceState,
     e: Event,
-    feats: dict[str, float],
+    row: Row,
     score: float,
     raw: float,
     *,
@@ -455,7 +593,7 @@ def _finalize_scored_event(
     }
     drift_t0 = time.perf_counter()
     with m.DRIFT_LATENCY.time():
-        drift_state = state.drift.update(feats=feats, score=score, ts=e.ts)
+        drift_state = state.drift.update(feats=row, score=score, ts=e.ts, raw=e.model_dump())
     _ = (time.perf_counter() - drift_t0) * 1000.0
     timings_ms["drift_adwin"] = float(drift_state.adwin_time_ms)
     timings_ms["drift_ks_psi"] = float(drift_state.expensive_checks_time_ms)
@@ -484,6 +622,8 @@ def _finalize_scored_event(
     m.CURRENT_THRESHOLD.set(float(new_thr))
     m.ANOMALY_RATE.set(float(state.threshold.anomaly_rate()))
     m.DRIFT_ACTIVE.set(1.0 if drift_state.drift_active else 0.0)
+    m.SMALL_DRIFT_ACTIVE.set(1.0 if drift_state.small_drift_active else 0.0)
+    m.TRACKED_ENTITIES.set(len(state.featurizer.store))
     if drift_state.adwin_detected:
         m.ADWIN_DETECTIONS_TOTAL.inc()
     if drift_state.drift_evaluated:
@@ -492,11 +632,21 @@ def _finalize_scored_event(
         for feature, stats in drift_state.feature_stats.items():
             for s in stats:
                 m.FEATURE_DRIFT_VALUE.labels(feature=feature, detector=s.kind).set(s.value)
+        for name, stats in drift_state.raw_stats.items():
+            for s in stats:
+                m.FEATURE_DRIFT_VALUE.labels(feature=f"raw_{name}", detector=s.kind).set(s.value)
+                m.DRIFT_CHECK_TRIGGERED.labels(check=f"{name}:{s.kind}").set(float(s.triggered))
+        m.DRIFT_CHECK_TRIGGERED.labels(check="window_features").set(
+            float("window_features" in drift_state.drift_reasons)
+        )
 
     _apply_processing_lag(state, e.ts, ingest_wall_ts)
 
     is_anom = score >= new_thr
+    reasons: list[dict[str, Any]] = []
     if is_anom:
+        window_seconds = float(state.config["feature_engineering"]["window_seconds"])
+        reasons = explain(state.scorer, row, float(new_thr), window_seconds)
         sev = _severity(score, new_thr)
         alert = Alert(
             alert_id=stable_id("alert", e.event_id, e.ts, score),
@@ -506,7 +656,8 @@ def _finalize_scored_event(
             score=float(score),
             threshold=float(new_thr),
             severity=sev,  # type: ignore[arg-type]
-            reason="score>=threshold",
+            reason=summary(reasons),
+            reasons=reasons,
             drift_state=drift_state.to_dict(),
             metadata={
                 "merchant_category": e.merchant_category,
@@ -516,6 +667,9 @@ def _finalize_scored_event(
         )
         state.alerts.add(alert)
         m.ALERTS_EMITTED.labels(severity=sev).inc()
+    state.feedback.remember(
+        e.event_id, e.ts, float(score), bool(is_anom), state.models.live_version, row
+    )
 
     if drift_state.drift_evaluated:
         m.DRIFT_ALERT_TOTAL.inc()
@@ -524,6 +678,9 @@ def _finalize_scored_event(
         if drift_state.drift_fixed_active:
             m.DRIFT_ALERT_FIXED_POSITIVE_TOTAL.inc()
 
+    # Only test data says whether drift was real. Without labels, every detection in production
+    # would be counted as a false alarm.
+    if drift_state.drift_evaluated and not is_production(state.config):
         gt_drift = int(bool(e.drift_tag))
         if gt_drift:
             m.DRIFT_TRUE_LABEL_TOTAL.inc()
@@ -551,12 +708,17 @@ def _finalize_scored_event(
         "status": "scored",
         "event_id": e.event_id,
         "score": float(score),
+        "model_version": state.models.live_version,
         "threshold": float(new_thr),
         "is_anomaly": bool(is_anom),
+        "reasons": [r["text"] for r in reasons],
         "drift_active": bool(drift_state.drift_active),
         "drift_fixed_active": bool(drift_state.drift_fixed_active),
         "drift_warning_active": bool(drift_state.drift_warning_active),
         "drift_evaluated": bool(drift_state.drift_evaluated),
+        "drift_reasons": list(drift_state.drift_reasons),
+        "small_drift_active": bool(drift_state.small_drift_active),
+        "small_drift_reasons": list(drift_state.small_drift_reasons),
         "drift_score": float(drift_state.drift_score),
         "drift_threshold": float(drift_state.drift_threshold),
         "drift_vote_ratio": float(drift_state.vote_ratio),
@@ -577,15 +739,45 @@ def _finalize_scored_event(
 
 
 def _in_burn_in(state: ServiceState, e: Event) -> bool:
-    """True until the feature windows have had time to fill.
+    """True while the feature windows are still filling. Call exactly once per event.
 
-    Why: window counts and sums ramp up from zero on a cold start. Fitting the model and the
-    drift reference on that ramp makes normal traffic look like drift later.
+    Why: window counts and sums ramp up from zero after a cold start. Fitting the model and the
+    drift reference on that ramp makes normal traffic look like drift later. The same ramp
+    happens after a gap in traffic, such as an outage or downtime between restarts, so a long
+    gap starts burn-in again.
     """
-    if state.runtime.first_event_ts is None:
-        state.runtime.first_event_ts = float(e.ts)
-    burn_in_s = float(state.config["feature_engineering"].get("burn_in_seconds", 0.0))
-    return (float(e.ts) - state.runtime.first_event_ts) < burn_in_s
+    fcfg = state.config["feature_engineering"]
+    window_s = float(fcfg["window_seconds"])
+    burn_in = fcfg.get("burn_in_seconds")
+    burn_in_s = window_s if burn_in is None else float(burn_in)
+    max_gap = fcfg.get("max_gap_seconds")
+    max_gap_s = window_s / 2.0 if max_gap is None else float(max_gap)
+
+    run, ts = state.runtime, float(e.ts)
+    if run.last_event_ts is None:
+        run.burn_in_start_ts = ts
+        run.burn_in_done = state.scorer.ready
+    elif ts - run.last_event_ts > max_gap_s:
+        run.burn_in_start_ts = ts
+        run.burn_in_done = False
+    # Late events must not move the clock back.
+    run.last_event_ts = ts if run.last_event_ts is None else max(run.last_event_ts, ts)
+    if not run.burn_in_done and run.burn_in_start_ts is not None:
+        run.burn_in_done = run.last_event_ts - run.burn_in_start_ts >= burn_in_s
+    return not run.burn_in_done
+
+
+def is_from_the_future(state: ServiceState, e: Event) -> bool:
+    """True if the timestamp is too far ahead of the clock.
+
+    Why: windows are evicted by event time, so one bad timestamp (for example milliseconds
+    instead of seconds) would wipe the feature state of every entity.
+    """
+    ingestion = state.config.get("streaming", {}).get("ingestion", {})
+    if float(e.ts) <= time.time() + float(ingestion.get("max_future_skew_seconds", 300.0)):
+        return False
+    m.REJECTED_EVENTS_TOTAL.labels(reason="future_timestamp").inc()
+    return True
 
 
 async def process_event(
@@ -608,22 +800,26 @@ async def process_event(
     if source in {"stream", "api"}:
         _mark_seen(state, e.event_id)
 
-    if not state.scorer.ready:
-        if not _in_burn_in(state, e):
+    burn_in = _in_burn_in(state, e)
+    if burn_in or not state.scorer.ready:
+        if not burn_in:
             state.scorer.warmup_update(feats)
+            m.MODEL_READY.set(float(state.scorer.ready))
         state.runtime.processed_events_total += 1
         _try_snapshot(state)
         return {"status": "warming_up", "event_id": e.event_id, "timings_ms": {"feature_engineering": feature_ms, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
 
+    row = with_context(feats, e)
     with m.SCORE_LATENCY.time():
         score_t0 = time.perf_counter()
-        score, raw = state.scorer.score(feats)
+        score, raw = state.scorer.score(row)
         score_ms = (time.perf_counter() - score_t0) * 1000.0
     m.EVENTS_SCORED.inc()
+    state.models.observe([e.event_id], [row], [score])
     out = _finalize_scored_event(
         state=state,
         e=e,
-        feats=feats,
+        row=row,
         score=score,
         raw=raw,
         ingest_wall_ts=ingest_wall_ts,
@@ -662,37 +858,42 @@ async def process_events_batch(
             _mark_seen(state, e.event_id)
 
     score_indices: list[int] = []
-    score_feats: list[dict[str, float]] = []
+    score_rows: list[Row] = []
     for i, feats in enumerate(feats_batch):
         if feats is None:
             continue
-        if not state.scorer.ready:
-            if not _in_burn_in(state, events[i]):
+        burn_in = _in_burn_in(state, events[i])
+        if burn_in or not state.scorer.ready:
+            if not burn_in:
                 state.scorer.warmup_update(feats)
+                m.MODEL_READY.set(float(state.scorer.ready))
             state.runtime.processed_events_total += 1
             outputs[i] = {"status": "warming_up", "event_id": events[i].event_id, "timings_ms": outputs[i]["timings_ms"] if outputs[i] else {"feature_engineering": 0.0, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
             continue
         score_indices.append(i)
-        score_feats.append(feats)
+        score_rows.append(with_context(feats, events[i]))
 
-    if score_feats:
+    if score_rows:
         with m.SCORE_LATENCY.time():
             score_t0 = time.perf_counter()
-            scored = state.scorer.score_batch(score_feats)
+            scored = state.scorer.score_batch(score_rows)
             batch_score_ms = (time.perf_counter() - score_t0) * 1000.0
+        state.models.observe(
+            [events[i].event_id for i in score_indices], score_rows, [score for score, _ in scored]
+        )
         for rel_i, (score, raw) in enumerate(scored):
             i = score_indices[rel_i]
             m.EVENTS_SCORED.inc()
             outputs[i] = _finalize_scored_event(
                 state=state,
                 e=events[i],
-                feats=score_feats[rel_i],
+                row=score_rows[rel_i],
                 score=score,
                 raw=raw,
                 ingest_wall_ts=(ingest_wall_ts[i] if ingest_wall_ts and i < len(ingest_wall_ts) else None),
             )
             outputs[i]["timings_ms"]["feature_engineering"] = outputs[i].get("timings_ms", {}).get("feature_engineering", 0.0)
-            outputs[i]["timings_ms"]["scoring"] = batch_score_ms / max(1, len(score_feats))
+            outputs[i]["timings_ms"]["scoring"] = batch_score_ms / max(1, len(score_rows))
 
     return [o if o is not None else {"status": "warming_up"} for o in outputs]
 
@@ -715,122 +916,189 @@ async def process_source_with_backpressure(state: ServiceState, source: Any, *, 
     if overload_policy not in {"backpressure", "drop"}:
         raise ValueError(f"Unsupported overload_policy: {overload_policy}")
 
-    queue: asyncio.Queue[QueueItem] = asyncio.Queue(maxsize=max(1, queue_max))
-    stop = asyncio.Event()
+    # None marks the end of the stream.
+    queue: asyncio.Queue[QueueItem | None] = asyncio.Queue(maxsize=max(1, queue_max))
+
+    def make_item(produced: Any) -> QueueItem:
+        now = time.time()
+        if not is_kafka:
+            return QueueItem(event=produced, ingest_wall_ts=now)
+        event, rec = produced
+        return QueueItem(
+            event=event,
+            ingest_wall_ts=now,
+            on_success=lambda: source.commit(rec),
+            on_failure=lambda reason: source.dead_letter(rec, reason),
+        )
 
     async def producer() -> None:
-        try:
-            if is_kafka:
-                async for e, rec in source.stream():
-                    state.runtime.offered_events_total += 1
-                    item = QueueItem(
-                        event=e,
-                        ingest_wall_ts=time.time(),
-                        on_success=(lambda rec=rec: source.commit(rec)),
-                    )
-                    if queue.full() and overload_policy == "drop":
-                        _record_drop(state, queue.qsize())
-                        continue
-                    if queue.full():
-                        m.QUEUE_OVERFLOW_TOTAL.labels(policy="backpressure").inc()
-                    _record_queue_depth(state, queue.qsize())
-                    await queue.put(item)
-                    _record_queue_depth(state, queue.qsize())
-            else:
-                async for e in source.stream():
-                    state.runtime.offered_events_total += 1
-                    item = QueueItem(event=e, ingest_wall_ts=time.time(), on_success=_noop_async)
-                    if queue.full() and overload_policy == "drop":
-                        _record_drop(state, queue.qsize())
-                        continue
-                    if queue.full():
-                        m.QUEUE_OVERFLOW_TOTAL.labels(policy="backpressure").inc()
-                    _record_queue_depth(state, queue.qsize())
-                    await queue.put(item)
-                    _record_queue_depth(state, queue.qsize())
-        finally:
-            stop.set()
+        async for produced in source.stream():
+            state.runtime.offered_events_total += 1
+            item = make_item(produced)
+            if queue.full():
+                if overload_policy == "drop":
+                    _record_drop(state, queue.qsize())
+                    continue
+                m.QUEUE_OVERFLOW_TOTAL.labels(policy="backpressure").inc()
+            await queue.put(item)
+            _record_queue_depth(state, queue.qsize())
+        await queue.put(None)
+
+    async def next_batch() -> tuple[list[QueueItem], bool]:
+        """Return the next items to process, and whether the stream has ended."""
+        first = await queue.get()
+        if first is None:
+            return [], True
+        batch = [first]
+        if micro.enabled:
+            deadline = time.perf_counter() + (micro.flush_ms / 1000.0)
+            while len(batch) < max(1, micro.batch_size):
+                try:
+                    item = queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    remaining = deadline - time.perf_counter()
+                    if remaining <= 0:
+                        break
+                    await asyncio.sleep(min(remaining, 0.005))
+                    continue
+                if item is None:
+                    return batch, True
+                batch.append(item)
+        return batch, False
 
     async def consumer() -> None:
-        batch_events: list[Event] = []
-        batch_items: list[QueueItem] = []
-        flush_deadline = 0.0
-
-        while not (stop.is_set() and queue.empty()):
-            timeout = 0.05
-            if micro.enabled and batch_events:
-                timeout = max(0.0, flush_deadline - time.perf_counter())
-
-            try:
-                item = await asyncio.wait_for(queue.get(), timeout=timeout)
-                _record_queue_depth(state, queue.qsize())
-                if not batch_events:
-                    flush_deadline = time.perf_counter() + (micro.flush_ms / 1000.0)
-                batch_events.append(item.event)
-                batch_items.append(item)
-            except TimeoutError:
-                pass
-
-            should_flush = False
-            if not micro.enabled:
-                should_flush = len(batch_events) >= 1
-            else:
-                should_flush = bool(batch_events) and (
-                    len(batch_events) >= max(1, micro.batch_size) or time.perf_counter() >= flush_deadline
-                )
-
-            if not should_flush:
-                continue
-
-            try:
-                if len(batch_events) == 1 and not micro.enabled:
-                    out = await process_event(
-                        state,
-                        batch_events[0],
-                        source="stream",
-                        ingest_wall_ts=batch_items[0].ingest_wall_ts,
-                    )
-                    if out.get("status") in ("scored", "warming_up", "duplicate") and batch_items[0].on_success:
-                        await batch_items[0].on_success()
-                else:
-                    outs = await process_events_batch(
-                        state,
-                        batch_events,
-                        source="stream",
-                        ingest_wall_ts=[x.ingest_wall_ts for x in batch_items],
-                    )
-                    for out, item in zip(outs, batch_items, strict=False):
-                        if out.get("status") in ("scored", "warming_up", "duplicate") and item.on_success:
-                            await item.on_success()
-            except Exception as ex:  # noqa: BLE001
-                m.ERRORS_TOTAL.labels(component="stream").inc()
-                state.logger.error("stream_process_error", error=str(ex))
-            finally:
-                batch_events.clear()
-                batch_items.clear()
+        ended = False
+        while not ended:
+            batch, ended = await next_batch()
+            _record_queue_depth(state, queue.qsize())
+            if batch:
+                await _process_items(state, batch)
+            # Why: a busy queue never blocks, and would otherwise starve the API.
+            await asyncio.sleep(0)
 
     state.logger.info("stream_started", source=scfg["source"], env=cfg["app"]["env"])
-    producer_task = asyncio.create_task(producer())
-    consumer_task = asyncio.create_task(consumer())
-    await asyncio.gather(producer_task, consumer_task)
+    try:
+        if is_kafka:
+            await source.start()
+        state.runtime.stream_status = "running"
+        m.STREAM_UP.set(1.0)
+        # If one task fails, the group cancels the other, so nothing is left running unnoticed.
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(producer())
+            tasks.create_task(consumer())
+    finally:
+        if is_kafka:
+            await _stop_source(state, source)
+
+
+async def _stop_source(state: ServiceState, source: Any) -> None:
+    """Disconnect. A dead broker must neither block nor hide the reason for stopping."""
+    try:
+        await asyncio.wait_for(source.stop(), timeout=STOP_TIMEOUT_S)
+    except Exception as ex:  # noqa: BLE001
+        m.ERRORS_TOTAL.labels(component="stream").inc()
+        state.logger.warning("source_stop_failed", error=str(ex) or type(ex).__name__)
+
+
+async def _process_items(state: ServiceState, items: list[QueueItem]) -> None:
+    """Process queued items, then acknowledge each one in order."""
+    failures: dict[int, str] = {}
+    work: list[tuple[int, Event, float]] = []
+    for i, item in enumerate(items):
+        if item.event is None:
+            continue
+        if is_from_the_future(state, item.event):
+            failures[i] = "future_timestamp"
+        else:
+            work.append((i, item.event, item.ingest_wall_ts))
+
+    try:
+        if len(work) == 1:
+            await process_event(state, work[0][1], source="stream", ingest_wall_ts=work[0][2])
+        elif work:
+            await process_events_batch(
+                state, [w[1] for w in work], source="stream", ingest_wall_ts=[w[2] for w in work]
+            )
+    except Exception as ex:  # noqa: BLE001 - one bad event must not stop the stream.
+        m.ERRORS_TOTAL.labels(component="stream").inc()
+        state.logger.exception(
+            "stream_process_error", error=str(ex), event_ids=[w[1].event_id for w in work][:10]
+        )
+        failures.update({i: f"processing_failed: {type(ex).__name__}" for i, _, _ in work})
+
+    for i, item in enumerate(items):
+        if i in failures and item.on_failure is not None:
+            await item.on_failure(failures[i])
+        if item.on_success is not None:
+            await item.on_success()
+
+
+async def run_stream_forever(
+    state: ServiceState, *, initial_backoff_s: float = 1.0, max_backoff_s: float = 60.0
+) -> None:
+    """Run the configured source and restart it after failures, waiting longer each time."""
+    backoff = initial_backoff_s
+    while True:
+        started = time.monotonic()
+        state.runtime.stream_status = "starting"
+        try:
+            source, is_kafka = _build_source(state.config)
+            await process_source_with_backpressure(state, source, is_kafka=is_kafka)
+            state.runtime.stream_status = "finished"
+            state.logger.info("stream_finished")
+            return
+        except asyncio.CancelledError:
+            state.runtime.stream_status = "stopped"
+            raise
+        except Exception as ex:  # noqa: BLE001
+            while isinstance(ex, ExceptionGroup):
+                ex = ex.exceptions[0]  # The task group wraps the actual error.
+            state.runtime.stream_status = "failed"
+            m.ERRORS_TOTAL.labels(component="stream").inc()
+            m.STREAM_RESTARTS_TOTAL.inc()
+            if time.monotonic() - started > max_backoff_s:
+                backoff = initial_backoff_s
+            state.logger.exception("stream_failed", error=repr(ex), retry_in_seconds=backoff)
+        finally:
+            m.STREAM_UP.set(0.0)
+        await asyncio.sleep(backoff)
+        backoff = min(max_backoff_s, backoff * 2.0)
 
 
 async def run_stream_processor(config_path: str | None = None) -> None:
+    """Run only the stream, without the API, until it ends or the process is told to stop."""
     state = build_state(config_path=config_path)
-    src, is_kafka = _build_source(state.config)
-    await process_source_with_backpressure(state, src, is_kafka=is_kafka)
+    check_production_safety(state.config, serves_api=False)
+    task = asyncio.create_task(run_stream_forever(state))
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, task.cancel)
+    try:
+        await task
+    except asyncio.CancelledError:
+        state.logger.info("stream_stopped")
+    finally:
+        save_final_snapshot(state)
 
 
 def state_view(state: ServiceState) -> dict[str, Any]:
     lag_samples = list(state.runtime.lag_samples_seconds)
     return {
         "model_ready": bool(state.scorer.ready),
+        "model_version": state.models.live_version,
+        "model_kind": state.scorer.kind,
+        "burn_in_done": bool(state.runtime.burn_in_done),
+        "stream_status": state.runtime.stream_status,
+        "tracked_entities": len(state.featurizer.store),
         "threshold": float(state.threshold.threshold),
         "adaptation_frozen": bool(state.threshold.is_frozen),
         "adaptation_freeze_reason": state.threshold.stats().get("freeze_reason", ""),
         "drift_active": bool(state.drift.state.drift_active),
         "drift_warning_active": bool(state.drift.state.drift_warning_active),
         "drift_score": float(state.drift.state.drift_score),
+        "drift_reasons": list(state.drift.state.drift_reasons),
+        "small_drift_active": bool(state.drift.state.small_drift_active),
+        "small_drift_reasons": list(state.drift.state.small_drift_reasons),
         "anomaly_rate": float(state.threshold.anomaly_rate()),
         "anomaly_rate_recent": float(state.threshold.anomaly_rate()),
         "queue_depth": float(m.QUEUE_DEPTH._value.get()),

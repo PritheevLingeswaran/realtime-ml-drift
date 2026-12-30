@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import numpy as np
+
 from src.drift.adaptation import AdaptationConfig, ThresholdController
 
 
@@ -173,3 +175,35 @@ def test_update_interval_events_skips_quantile_recompute_between_intervals() -> 
     tc.update(score=0.4, ts=ts, drift_active=False)
     assert tc.threshold == before
     assert int(tc.stats()["skipped_interval"]) > 0
+
+
+def test_anomaly_rate_equals_a_full_count_at_every_step() -> None:
+    cfg = AdaptationConfig(
+        enabled=True,
+        target_anomaly_rate=0.05,
+        initial_threshold=0.9,
+        min_threshold=0.5,
+        max_threshold=0.99,
+        max_step=0.01,
+        cooldown_seconds=3,
+        min_history=20,
+        history_window_size=50,
+    )
+    controller = ThresholdController(cfg)
+    rng = np.random.default_rng(1)
+
+    def check() -> None:
+        scores = np.array(controller._scores)
+        assert controller.anomaly_rate() == float(np.mean(scores >= controller.threshold))
+
+    for i, score in enumerate(np.round(rng.random(600), 2)):  # Rounded, so that ties happen.
+        controller.update(score=float(score), ts=float(i), drift_active=False)
+        if i % 3 == 0:  # Not always, so that updates between two reads are covered too.
+            check()
+        if i == 200:
+            controller.switch_scores([0.1, 0.7, 0.95])
+            check()
+        if i == 400:
+            controller.load_snapshot_state(controller.snapshot_state())
+            check()
+    assert controller.stats()["updates_applied"] > 5

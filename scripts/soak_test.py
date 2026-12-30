@@ -10,8 +10,6 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-import orjson
-
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -28,7 +26,7 @@ from src.streaming.runner import build_state, process_event, state_view  # noqa:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Long-running soak stability test for stream processor.")
-    p.add_argument("--config", default="configs/dev.yaml")
+    p.add_argument("--config", default="configs/replay.yaml")
     p.add_argument("--replay", default="data/raw/streams/dev_stream.jsonl")
     p.add_argument("--duration_hours", type=float, default=6.0)
     p.add_argument("--max_events", type=int, default=0, help="0 => no cap")
@@ -51,7 +49,7 @@ def load_replay(path: Path) -> list[Event]:
     out: list[Event] = []
     with open(path, "rb") as f:
         for line in f:
-            out.append(Event(**orjson.loads(line)))
+            out.append(Event.model_validate_json(line))
     if not out:
         raise ValueError(f"Replay file has no events: {path}")
     return out
@@ -148,7 +146,8 @@ def main() -> int:
     start_wall = time.perf_counter()
     end_wall = start_wall + duration_sec
 
-    state = build_state(args.config)
+    # Start clean, so that an earlier run cannot influence the result.
+    state = build_state(args.config, allow_restore=False)
     runner = asyncio.Runner()
 
     crashes = 0

@@ -1,0 +1,111 @@
+{
+  "part": "test",
+  "reported_share_of_frauds": 0.4,
+  "frauds_learned_from": 1482,
+  "report_before_promotion": {
+    "trained_on_frauds": 1111,
+    "tested_on_frauds": 371,
+    "tested_on_events": 201290,
+    "alerts": 2132,
+    "alerts_that_were_sent": {
+      "precision": 0.0924,
+      "recall": 0.531
+    },
+    "new_model": {
+      "precision": 0.1675,
+      "recall": 0.9623
+    }
+  },
+  "test_events": 407051,
+  "test_frauds": 2224,
+  "anomaly_model": {
+    "alert_rate": 0.010733298775829073,
+    "alerts": 4369,
+    "precision": 0.2780956740672923,
+    "recall": 0.5463129496402878,
+    "cards_with_fraud": 230,
+    "cards_caught": 208,
+    "average_precision": 0.22058096464583565,
+    "reasons": {
+      "alerts_explained": 3000,
+      "share_where_reasons_are_enough": 1.0,
+      "reasons_per_alert": 2.6696666666666666,
+      "most_important": {
+        "amt_std_5m": 1201,
+        "amount": 665,
+        "uniq_merchant_5m": 532,
+        "amt_mean_5m": 343,
+        "amt_sum_5m": 179,
+        "cnt_5m": 75,
+        "rate_per_min": 5
+      },
+      "examples": [
+        [
+          "2,559.44 spent before this in the last day, usually 77.36",
+          "amount 929.00, usually about 52.11"
+        ],
+        [
+          "amounts vary by 734.33 in the last day, usually 6.43",
+          "3,979.90 spent before this in the last day, usually 77.36"
+        ],
+        [
+          "2.4 events per minute in the last day, usually 0.00204",
+          "amount 940.02, usually about 52.11",
+          "average amount 974.37 in the last day, usually 39.25"
+        ],
+        [
+          "4,145.10 spent before this in the last day, usually 77.36",
+          "average amount 829.02 in the last day, usually 39.25",
+          "amounts vary by 273.36 in the last day, usually 6.43"
+        ],
+        [
+          "15 different merchants in the last day, usually 2",
+          "15 earlier events in the last day, usually 2",
+          "1,574.78 spent before this in the last day, usually 77.36"
+        ]
+      ]
+    }
+  },
+  "fraud_model": {
+    "alert_rate": 0.011153393555107345,
+    "alerts": 4540,
+    "precision": 0.45088105726872246,
+    "recall": 0.9204136690647482,
+    "cards_with_fraud": 230,
+    "cards_caught": 228,
+    "average_precision": 0.9381243920625271,
+    "reasons": {
+      "alerts_explained": 3000,
+      "share_where_reasons_are_enough": 1.0,
+      "reasons_per_alert": 2.016,
+      "most_important": {
+        "amount": 1963,
+        "amt_mean_5m": 860,
+        "hour": 141,
+        "merchant_category": 25,
+        "amt_std_5m": 11
+      },
+      "examples": [
+        [
+          "amount 777.04 is 5 times this account's average of 156.90",
+          "average amount 156.90 in the last day, usually 50.62"
+        ],
+        [
+          "average amount 212.29 in the last day, usually 50.62",
+          "1,910.65 spent before this in the last day, usually 164.65",
+          "amount 5.97, usually about 46.95"
+        ],
+        [
+          "amount 654.46 is 14 times this account's average of 47.05"
+        ],
+        [
+          "amount 1,611.64, usually about 46.95",
+          "amounts vary by 102.37 in the last day, usually 26.29"
+        ],
+        [
+          "average amount 627.98 in the last day, usually 50.62"
+        ]
+      ]
+    }
+  }
+}

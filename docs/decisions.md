@@ -15,7 +15,7 @@
 - Ensemble of signals reduces dependence on a single detector.
 
 ## Why guarded adaptation instead of auto-retrain?
-- Auto-retrain is risky without labels/ground truth.
+- Auto-retrain is risky, even with labels: wrong or malicious reports would reach the live model unchecked.
 - Threshold tuning is easier to audit and roll back.
 - Guardrails prevent runaway alert suppression.
 

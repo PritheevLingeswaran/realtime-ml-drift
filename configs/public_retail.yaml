@@ -1,0 +1,9 @@
+# For scripts/evaluate_public_data.py: a shop whose customers order every few weeks.
+app:
+  env: evaluation
+
+feature_engineering:
+  window_seconds: 2592000   # 30 days
+
+api:
+  start_background_stream: false

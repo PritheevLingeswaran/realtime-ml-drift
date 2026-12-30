@@ -3,9 +3,9 @@
 Use the measured runners below (no hand-edited metrics):
 
 ```bash
-python scripts/benchmark.py --config configs/dev.yaml --replay data/raw/streams/dev_stream.jsonl --duration_sec 600
-python scripts/benchmark.py --config configs/dev.yaml --replay data/raw/streams/dev_stream.jsonl --duration_sec 120 --performance_compare --micro_batch_size 128 --performance_target_eps 900
-python scripts/soak_test.py --config configs/dev.yaml --duration_hours 6
+python scripts/benchmark.py --config configs/replay.yaml --replay data/raw/streams/dev_stream.jsonl --duration_sec 600
+python scripts/benchmark.py --config configs/replay.yaml --replay data/raw/streams/dev_stream.jsonl --duration_sec 120 --performance_compare --micro_batch_size 128 --performance_target_eps 900
+python scripts/soak_test.py --config configs/replay.yaml --duration_hours 6
 ```
 
 Outputs:

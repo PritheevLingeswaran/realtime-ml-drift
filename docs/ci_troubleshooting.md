@@ -6,7 +6,7 @@ Use the same interpreter and commands as GitHub Actions:
 python3.11 -m venv .venv-ci
 . .venv-ci/bin/activate
 python -m pip install --upgrade pip wheel setuptools
-python -m pip install --prefer-binary -r requirements.txt
+python -m pip install --prefer-binary -r requirements-dev.txt
 python -m pip check
 python -m ruff check src tests scripts evaluation
 python -m pytest -ra --durations=20

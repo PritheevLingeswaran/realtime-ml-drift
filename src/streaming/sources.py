@@ -5,8 +5,6 @@ import random
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-import orjson
-
 from src.schemas.event_schema import Event
 from src.utils.ids import stable_id
 from src.utils.time import now_ts
@@ -112,8 +110,7 @@ class JSONLReplaySource(EventSource):
         prev_ts: float | None = None
         with open(self.path, "rb") as f:
             for line in f:
-                obj = orjson.loads(line)
-                e = Event(**obj)
+                e = Event.model_validate_json(line)
                 if prev_ts is not None:
                     dt = max(0.0, float(e.ts - prev_ts))
                     await asyncio.sleep(dt / max(1e-9, self.speedup))

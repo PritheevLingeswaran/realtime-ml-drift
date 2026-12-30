@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import time
 from collections import deque
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from src.drift.adwin import ADWINDetector
+from src.drift.raw_inputs import RawInputConfig, RawInputDetector
 from src.drift.stats import (
     DriftStat,
     PsiReference,
@@ -16,6 +18,7 @@ from src.drift.stats import (
     ks_hist_stat,
     psi_with_reference,
 )
+from src.feature_engineering.featurizer import Row
 
 
 @dataclass
@@ -56,6 +59,8 @@ class DriftConfig:
     critical_consecutive: int
     adwin_enabled: bool
     adwin_delta: float
+    raw_inputs: RawInputConfig = field(default_factory=RawInputConfig)
+    small_drift: RawInputConfig = field(default_factory=RawInputConfig)
 
 
 @dataclass
@@ -73,6 +78,12 @@ class DriftState:
     last_update_ts: float = 0.0
     feature_stats: dict[str, list[DriftStat]] = field(default_factory=dict)
     score_stats: list[DriftStat] = field(default_factory=list)
+    # What raised the current verdict, e.g. ["window_features", "amount:tail_ratio"].
+    drift_reasons: list[str] = field(default_factory=list)
+    raw_stats: dict[str, list[DriftStat]] = field(default_factory=dict)
+    # A warning only: it does not count as drift_active and does not freeze the threshold.
+    small_drift_active: bool = False
+    small_drift_reasons: list[str] = field(default_factory=list)
     adwin_detected: bool = False
     adwin_time_ms: float = 0.0
     expensive_checks_time_ms: float = 0.0
@@ -91,6 +102,10 @@ class DriftState:
             "vote_ratio": self.vote_ratio,
             "feature_stats": {k: [s.__dict__ for s in v] for k, v in self.feature_stats.items()},
             "score_stats": [s.__dict__ for s in self.score_stats],
+            "drift_reasons": list(self.drift_reasons),
+            "small_drift_active": self.small_drift_active,
+            "small_drift_reasons": list(self.small_drift_reasons),
+            "raw_stats": {k: [s.__dict__ for s in v] for k, v in self.raw_stats.items()},
             "adwin_detected": self.adwin_detected,
             "adwin_time_ms": self.adwin_time_ms,
             "expensive_checks_time_ms": self.expensive_checks_time_ms,
@@ -120,6 +135,9 @@ class DriftMonitor:
         }
         self._ref_scores: list[float] = []
         self._cur_scores: deque[float] = deque(maxlen=cfg.window_size)
+        # What the model was given for these scores, see rescore.
+        self._ref_rows: list[Row] = []
+        self._cur_rows: deque[Row] = deque(maxlen=cfg.window_size)
         self._ref_psi: dict[str, PsiReference] = {}
         self._ref_sorted_feats: dict[str, np.ndarray] = {}
         self._ref_n_feats: dict[str, int] = {}
@@ -134,17 +152,34 @@ class DriftMonitor:
         self._ref_n_scores: int = 0
         self._state = DriftState()
         self._adwin = ADWINDetector(delta=cfg.adwin_delta) if cfg.adwin_enabled else None
+        self._raw = RawInputDetector(cfg.raw_inputs) if cfg.raw_inputs.enabled else None
+        self._small = RawInputDetector(cfg.small_drift) if cfg.small_drift.enabled else None
+        # Verdict of the window-feature checks alone. Kept apart from drift_active so that raw
+        # input drift does not loosen the entry rules of these checks.
+        self._window_active = False
 
     @property
     def state(self) -> DriftState:
         return self._state
 
-    def update(self, feats: dict[str, float], score: float, ts: float) -> DriftState:
+    def update(
+        self,
+        feats: Row,
+        score: float,
+        ts: float,
+        raw: Mapping[str, Any] | None = None,
+    ) -> DriftState:
+        if raw is not None:
+            for detector in (self._raw, self._small):
+                if detector is not None:
+                    detector.observe(raw, ts)
+
         # Fill reference first (cold start)
         if len(self._ref_scores) < self.cfg.reference_window_events:
             for k in self.feature_names:
                 self._ref_feats[k].append(float(feats.get(k, 0.0)))
             self._ref_scores.append(float(score))
+            self._ref_rows.append(feats)
             if len(self._ref_scores) == self.cfg.reference_window_events:
                 self._build_reference_cache()
             self._state.last_update_ts = ts
@@ -158,6 +193,7 @@ class DriftMonitor:
         for k in self.feature_names:
             self._cur_feats[k].append(float(feats.get(k, 0.0)))
         self._cur_scores.append(float(score))
+        self._cur_rows.append(feats)
 
         self._eval_tick += 1
         self._state.last_update_ts = ts
@@ -335,7 +371,7 @@ class DriftMonitor:
         drift_warning_active = self._warning_streak >= max(1, int(self.cfg.warning_consecutive))
 
         critical_raw = False
-        if self._state.drift_active:
+        if self._window_active:
             critical_raw = drift_score >= critical_exit and vote_ratio >= max(0.0, critical_vote * 0.8)
         else:
             critical_raw = (
@@ -354,16 +390,19 @@ class DriftMonitor:
         cooldown_block = (self._eval_tick - self._last_alert_eval) < max(
             0, int(self.cfg.alert_cooldown_events)
         )
-        if self._state.drift_active and critical_raw:
-            drift_active = True
+        if self._window_active and critical_raw:
+            window_active = True
         elif smoothed and not cooldown_block:
-            drift_active = True
+            window_active = True
             self._last_alert_eval = self._eval_tick
         else:
-            drift_active = False
+            window_active = False
+        self._window_active = window_active
+
+        raw_active = self._raw.evaluate() if self._raw is not None else False
 
         calibration_candidate = (
-            vote_ratio <= (warning_vote * 0.8) and not self._state.drift_active
+            vote_ratio <= (warning_vote * 0.8) and not self._state.drift_active and not raw_active
         ) or (len(self._drift_score_history) < max(50, self.cfg.baseline_min_evals * 3))
         if calibration_candidate:
             self._drift_score_history.append(float(drift_score))
@@ -384,7 +423,17 @@ class DriftMonitor:
         self._state.prediction_component = float(prediction_component)
         self._state.drift_fixed_active = bool(drift_fixed_active)
         self._state.drift_warning_active = bool(drift_warning_active)
-        self._state.drift_active = bool(drift_active)
+        self._state.drift_active = bool(window_active or raw_active)
+        self._state.drift_reasons = ["window_features"] if window_active else []
+        if self._raw is not None:
+            self._state.raw_stats = self._raw.stats
+            if raw_active:
+                self._state.drift_reasons += self._raw.reasons
+        if self._small is not None:
+            self._state.small_drift_active = self._small.evaluate()
+            self._state.small_drift_reasons = (
+                list(self._small.reasons) if self._small.active else []
+            )
         self._state.expensive_checks_time_ms = (time.perf_counter() - expensive_t0) * 1000.0
         return self._state
 
@@ -400,7 +449,30 @@ class DriftMonitor:
         for k in self.feature_names:
             self._ref_feats[k] = list(self._cur_feats[k])[-self.cfg.reference_window_events :]
         self._ref_scores = list(self._cur_scores)[-self.cfg.reference_window_events :]
+        self._ref_rows = list(self._cur_rows)[-self.cfg.reference_window_events :]
         self._build_reference_cache()
+        if self._raw is not None:
+            self._raw.refresh_reference()
+        if self._small is not None:
+            # Its long window can still hold events from before the change.
+            self._small.relearn()
+            self._state.small_drift_active = False
+            self._state.small_drift_reasons = []
+
+    def rescore(self, score_rows: Callable[[list[Row]], list[float]]) -> None:
+        """Recompute the stored scores with a new model, for the same events.
+
+        Otherwise the change of model would look like a change of the data. The feature reference
+        stays: a new model does not make new traffic normal.
+        """
+        self._ref_scores = score_rows(self._ref_rows)
+        current = score_rows(list(self._cur_rows))
+        self._cur_scores.clear()
+        self._cur_scores.extend(current)
+        if len(self._ref_scores) >= self.cfg.reference_window_events:
+            self._build_reference_cache()
+        if self._adwin is not None:
+            self._adwin = ADWINDetector(delta=self.cfg.adwin_delta)
 
     def _build_reference_cache(self) -> None:
         for k in self.feature_names:
@@ -451,11 +523,16 @@ class DriftMonitor:
             "cur_feats": {k: list(v) for k, v in self._cur_feats.items()},
             "ref_scores": list(self._ref_scores),
             "cur_scores": list(self._cur_scores),
+            "ref_rows": list(self._ref_rows),
+            "cur_rows": list(self._cur_rows),
             "feat_psi_hist": {k: list(v) for k, v in self._feat_psi_hist.items()},
             "feat_ks_ratio_hist": {k: list(v) for k, v in self._feat_ks_ratio_hist.items()},
             "feat_psi_thr": dict(self._feat_psi_thr),
             "feat_ks_ratio_thr": dict(self._feat_ks_ratio_thr),
             "state": self._state.to_dict(),
+            "window_active": self._window_active,
+            "raw_inputs": self._raw.snapshot_state() if self._raw is not None else None,
+            "small_drift": self._small.snapshot_state() if self._small is not None else None,
         }
 
     def load_snapshot_state(self, payload: dict[str, object]) -> None:
@@ -489,10 +566,26 @@ class DriftMonitor:
         for x in payload.get("cur_scores", []):  # type: ignore[union-attr]
             self._cur_scores.append(float(x))
 
+        self._ref_rows = list(payload["ref_rows"])  # type: ignore[call-overload]
+        self._cur_rows.clear()
+        self._cur_rows.extend(payload["cur_rows"])  # type: ignore[arg-type]
+
         if len(self._ref_scores) >= self.cfg.min_samples:
             self._build_reference_cache()
 
+        if self._raw is not None and payload.get("raw_inputs"):
+            self._raw.load_snapshot_state(payload["raw_inputs"])  # type: ignore[arg-type]
+        if self._small is not None and payload.get("small_drift"):
+            self._small.load_snapshot_state(payload["small_drift"])  # type: ignore[arg-type]
+            self._state.small_drift_active = self._small.active
+            self._state.small_drift_reasons = (
+                list(self._small.reasons) if self._small.active else []
+            )
+
         state_payload = payload.get("state", {})
+        self._window_active = bool(
+            payload.get("window_active", state_payload.get("drift_active", False))  # type: ignore[union-attr]
+        )
         self._state.drift_active = bool(state_payload.get("drift_active", False))  # type: ignore[union-attr]
         self._state.drift_fixed_active = bool(state_payload.get("drift_fixed_active", False))  # type: ignore[union-attr]
         self._state.drift_warning_active = bool(state_payload.get("drift_warning_active", False))  # type: ignore[union-attr]

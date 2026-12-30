@@ -1,7 +1,8 @@
-.venv
-__pycache__
-data
-tests
-.git
-.vscode
-.idea
+# Only what the image needs. Keeps secrets such as .env out of the build.
+*
+!configs
+!frontend
+!requirements.lock
+!scripts
+!src
+**/__pycache__

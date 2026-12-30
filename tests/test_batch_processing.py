@@ -23,9 +23,11 @@ def _event(i: int, ts: float) -> Event:
 
 
 def test_micro_batch_processing_matches_single_event_outputs() -> None:
-    state_seq = build_state("configs/dev.yaml")
-    state_batch = build_state("configs/dev.yaml")
+    state_seq = build_state("configs/dev.yaml", allow_restore=False)
+    state_batch = build_state("configs/dev.yaml", allow_restore=False)
     # Keep runtime small and deterministic for both states.
+    for st in (state_seq, state_batch):
+        st.config["feature_engineering"]["burn_in_seconds"] = 0
     state_seq.scorer.warmup_events = 20
     state_batch.scorer.warmup_events = 20
 
@@ -40,6 +42,7 @@ def test_micro_batch_processing_matches_single_event_outputs() -> None:
             )
 
     assert len(outs_seq) == len(outs_batch) == len(events)
+    assert sum(o["status"] == "scored" for o in outs_seq) == 100
     for a, b in zip(outs_seq, outs_batch, strict=False):
         assert a.get("status") == b.get("status")
         assert a.get("event_id") == b.get("event_id")
@@ -51,3 +54,14 @@ def test_micro_batch_processing_matches_single_event_outputs() -> None:
             av = float(a.get(k, 0.0))
             bv = float(b.get(k, 0.0))
             assert math.isclose(av, bv, rel_tol=1e-9, abs_tol=1e-12), k
+
+
+def test_replay_config_scores_the_recorded_stream() -> None:
+    # The recording packs its events into under a second, so burn-in by time would skip them all.
+    state = build_state("configs/replay.yaml", allow_restore=False)
+    state.scorer.warmup_events = 100
+    with open("data/raw/streams/dev_stream.jsonl", "rb") as f:
+        events = [Event.model_validate_json(next(f)) for _ in range(200)]
+    with asyncio.Runner() as runner:
+        outs = runner.run(process_events_batch(state, events, source="test"))
+    assert [o["status"] for o in outs] == ["warming_up"] * 100 + ["scored"] * 100

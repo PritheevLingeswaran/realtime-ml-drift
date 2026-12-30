@@ -190,9 +190,26 @@ function pushHistory(score, threshold, driftScore) {
 }
 
 // ===== API CALLS =====
+// Production needs an API key. It is kept for this browser tab only.
+let askedForKey = false;
+async function apiFetch(path, options = {}) {
+  const key = sessionStorage.getItem('rtmlApiKey');
+  const headers = { ...options.headers, ...(key ? { 'x-api-key': key } : {}) };
+  const r = await fetch(API + path, { ...options, headers });
+  if (r.status === 401 && !askedForKey) {
+    askedForKey = true;
+    const entered = window.prompt('This service needs an API key:');
+    if (entered) {
+      sessionStorage.setItem('rtmlApiKey', entered.trim());
+      return apiFetch(path, options);
+    }
+  }
+  return r;
+}
+
 async function fetchJSON(path) {
   try {
-    const r = await fetch(API + path);
+    const r = await apiFetch(path);
     if (!r.ok) throw new Error(r.status);
     return await r.json();
   } catch (e) {
@@ -329,17 +346,63 @@ function renderAlerts(alerts) {
     <div class="alert-item">
       <div class="alert-severity ${a.severity}"></div>
       <div class="alert-content">
-        <div class="alert-title">${escapeHtml(a.reason)} — ${escapeHtml(a.entity_id)}</div>
+        <div class="alert-title">${escapeHtml(a.reason)}</div>
         <div class="alert-meta">
           <span class="score-pill ${a.severity === 'critical' || a.severity === 'high' ? 'bad' : a.severity === 'medium' ? 'warn' : 'ok'}">${a.severity.toUpperCase()}</span>
           <span>Score: ${a.score.toFixed(4)}</span>
-          <span>Event: ${a.event_id.substring(0, 12)}…</span>
+          <span>${escapeHtml(a.entity_id)}</span>
+          <span>Event: ${escapeHtml(a.event_id.substring(0, 12))}…</span>
+          ${feedbackButtons(a.event_id)}
         </div>
       </div>
       <div class="alert-time">${formatTime(a.ts)}</div>
     </div>
   `).join('');
 }
+
+// What this browser tab has answered, by event id. The list is drawn again on every poll.
+const answers = new Map();
+
+function feedbackButtons(eventId) {
+  const answer = answers.get(eventId);
+  if (answer !== undefined) {
+    return `<span class="feedback-done">Marked as ${answer ? 'fraud' : 'not fraud'}</span>`;
+  }
+  const button = (isFraud, text) =>
+    `<button class="feedback-btn" data-event="${escapeHtml(eventId).replaceAll('"', '&quot;')}" data-fraud="${isFraud}">${text}</button>`;
+  return button(true, 'Fraud') + button(false, 'Not fraud');
+}
+
+// Feedback decides what the next model learns, so it needs the admin key.
+async function sendFeedback(eventId, isFraud) {
+  let key = sessionStorage.getItem('rtmlAdminKey');
+  if (!key) {
+    key = (window.prompt('Marking alerts needs the admin key:') || '').trim();
+    if (!key) return;
+  }
+  const r = await fetch(API + '/feedback', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': key, 'x-admin-actor': 'dashboard' },
+    body: JSON.stringify({ labels: [{ event_id: eventId, is_fraud: isFraud }] }),
+  });
+  if (r.status === 401) {
+    sessionStorage.removeItem('rtmlAdminKey');
+    window.alert('Wrong admin key.');
+    return;
+  }
+  sessionStorage.setItem('rtmlAdminKey', key);
+  if (!r.ok) {
+    window.alert(r.status === 404 ? 'The service no longer remembers this event.' : 'Not saved. Try again.');
+    return;
+  }
+  answers.set(eventId, isFraud);
+  renderAlerts(state.alerts);
+}
+
+$('#alertsList').addEventListener('click', (event) => {
+  const button = event.target.closest('.feedback-btn');
+  if (button) sendFeedback(button.dataset.event, button.dataset.fraud === 'true');
+});
 
 function escapeHtml(str) {
   const d = document.createElement('div');
@@ -362,15 +425,16 @@ async function sendTestEvent() {
     merchant_category: ['electronics', 'grocery', 'travel', 'dining', 'gaming'][Math.floor(Math.random() * 5)],
     country: ['US', 'GB', 'DE', 'JP', 'IN'][Math.floor(Math.random() * 5)],
     channel: ['web', 'mobile', 'pos'][Math.floor(Math.random() * 3)],
-    device_type: ['desktop', 'mobile', 'tablet'][Math.floor(Math.random() * 3)],
+    device_type: ['desktop', 'ios', 'android'][Math.floor(Math.random() * 3)],
   };
 
   try {
-    const r = await fetch(API + '/detect_drift', {
+    const r = await apiFetch('/detect_drift', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(event),
     });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
     const data = await r.json();
     const resultEl = $('#scoreResult');
     if (data.status === 'warming_up') {

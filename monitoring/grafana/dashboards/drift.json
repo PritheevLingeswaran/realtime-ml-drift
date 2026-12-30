@@ -227,7 +227,7 @@
     {
       "id": 5,
       "title": "Drift score vs. alert limit",
-      "description": "An alert also needs enough features to agree over several evaluations",
+      "description": "Window-feature checks only. The raw input checks below can raise drift while this score is still low",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -284,7 +284,7 @@
     {
       "id": 6,
       "title": "PSI by feature",
-      "description": "",
+      "description": "Names starting with raw_ are raw event fields. The rest are window features",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -332,7 +332,7 @@
     {
       "id": 7,
       "title": "KS statistic by feature",
-      "description": "",
+      "description": "Names starting with raw_ are raw event fields. The rest are window features",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -556,6 +556,56 @@
             "fillOpacity": 0,
             "showPoints": "never"
           }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Drift checks that fired",
+      "description": "1 means the check fired at the last evaluation. A raw input check must fire twice in a row to raise drift",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "drift_check_triggered",
+          "legendFormat": "{{check}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          },
+          "min": 0,
+          "max": 1
         },
         "overrides": []
       },

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import os
 
-import orjson
-
 from evaluation.drift_detection import DriftMetrics, update_confusion
 from src.schemas.event_schema import Event
 from src.streaming.runner import build_state, process_event
@@ -18,13 +16,13 @@ def run_evaluation(config_path: str | None = None) -> None:
             f"Replay path not found: {path}. Generate with scripts/generate_stream.py first."
         )
 
-    state = build_state(config_path=config_path)
+    state = build_state(config_path, allow_restore=False)
     drift_metrics = DriftMetrics()
 
     # Replay fast, no sleeps
     with open(path, "rb") as f:
         for line in f:
-            e = Event(**orjson.loads(line))
+            e = Event.model_validate_json(line)
             out = _run_one(state, e)
             predicted = bool(out.get("drift_active", False))
             true = bool(e.drift_tag is not None)

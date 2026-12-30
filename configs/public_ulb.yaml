@@ -1,0 +1,10 @@
+# For scripts/evaluate_public_data.py: two days of card payments without card ids.
+app:
+  env: evaluation
+
+drift:
+  raw_inputs:
+    cycle: day
+
+api:
+  start_background_stream: false

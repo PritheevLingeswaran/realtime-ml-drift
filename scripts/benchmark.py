@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import orjson
-
 # Why: allow running `python scripts/benchmark.py` on Windows/Linux without
 # relying on shell-level PYTHONPATH tweaks.
 if __package__ in (None, ""):
@@ -88,7 +86,7 @@ class PassResult:
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="End-to-end streaming benchmark runner.")
-    p.add_argument("--config", default="configs/dev.yaml")
+    p.add_argument("--config", default="configs/replay.yaml")
     p.add_argument("--replay", default="data/raw/streams/dev_stream.jsonl")
     p.add_argument("--duration_sec", type=int, default=600)
     p.add_argument("--report_md", default="docs/benchmark_report.md")
@@ -118,7 +116,7 @@ def load_replay_events(path: Path) -> tuple[list[Event], dict[str, Any]]:
     with open(path, "rb") as f:
         for line in f:
             line_count += 1
-            raw = orjson.loads(line)
+            raw = json.loads(line)
             if "drift_tag" not in raw:
                 drift_tag_present_all = False
             out.append(Event(**raw))

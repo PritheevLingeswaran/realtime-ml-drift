@@ -1,0 +1,87 @@
+# Prometheus shows these on its Alerts page. To be notified, connect an Alertmanager.
+# What to do for each one: docs/runbook.md
+groups:
+  - name: service
+    rules:
+      - alert: ServiceDown
+        expr: up{job="realtime-ml-drift"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: The service does not answer.
+
+      - alert: StreamDown
+        # stream_up is also 0 when no stream is configured, but then there are no restarts.
+        expr: stream_up == 0 and stream_restarts_total > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: The event stream failed and has not recovered.
+
+      - alert: InternalErrors
+        expr: sum by (component) (increase(errors_total{component!="api"}[5m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Errors in {{ $labels.component }}."
+
+      - alert: SnapshotStale
+        expr: >
+          last_snapshot_timestamp_seconds > 0
+          and time() - last_snapshot_timestamp_seconds > 600
+          and on (instance) sum by (instance) (rate(events_ingested_total[5m])) > 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: State was not saved for 10 minutes. A restart would lose it.
+
+  - name: data
+    rules:
+      - alert: EventsDropped
+        expr: increase(dropped_events_total[5m]) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: Events are being lost because the queue is full.
+
+      - alert: EventsDeadLettered
+        expr: increase(dlq_count_total[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: Events could not be processed and were set aside.
+
+      - alert: ProcessingLagHigh
+        expr: processing_lag_seconds > 5
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: Events wait more than 5 seconds. Threshold adaptation is frozen.
+
+      - alert: ConsumerLagHigh
+        expr: sum by (instance, topic) (consumer_lag) > 10000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "More than 10000 unprocessed messages in {{ $labels.topic }}."
+
+  - name: model
+    rules:
+      - alert: DriftDetected
+        expr: drift_active == 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: Live data differs from the reference. See drift_check_triggered for the cause.
+
+      - alert: SmallDriftDetected
+        expr: small_drift_active == 1 and drift_active == 0
+        for: 30m
+        labels: { severity: info }
+        annotations:
+          summary: Live data has changed a little. Look at it during working hours.
+
+      - alert: AnomalyRateHigh
+        # The target is 1%.
+        expr: anomaly_rate_recent > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: More than 5% of events are flagged as anomalies.

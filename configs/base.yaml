@@ -15,6 +15,8 @@ streaming:
     queue_max_size: 5000
     overload_policy: backpressure
     lag_circuit_breaker_seconds: 5.0
+    # Later timestamps are rejected. They would wipe every feature window.
+    max_future_skew_seconds: 300
   micro_batch:
     # Off by default for behavior parity; enable to reduce CPU via batched scoring.
     enabled: false
@@ -26,18 +28,28 @@ streaming:
     group_id: "rtml-drift"
     dlq_topic: "rtml.events.dlq"
     poll_timeout_ms: 500
+    commit_interval_ms: 1000
+    # Set the user name and password with KAFKA_USERNAME and KAFKA_PASSWORD.
+    security_protocol: PLAINTEXT   # PLAINTEXT | SSL | SASL_PLAINTEXT | SASL_SSL
+    sasl_mechanism: null           # PLAIN | SCRAM-SHA-256 | SCRAM-SHA-512
   drift:
     enabled: true
-    drift_start_event: 4000
+    # After burn-in (300 s), 1500 warm-up events and 2000 reference events, at up to 20 events/s.
+    drift_start_event: 12000
     drift_type: mean_shift_amount   # mean_shift_amount | new_category | bursty_entities
 
 feature_engineering:
   window_seconds: 300
-  # Skip model and drift-reference fitting until the windows fill. Set this to at least
-  # window_seconds for any stream that starts cold. 0 keeps the old behaviour.
-  burn_in_seconds: 0
+  # Skip model and drift-reference fitting until the windows fill, so that a cold start is not
+  # learned as normal. null means window_seconds. 0 turns it off.
+  burn_in_seconds: null
+  # A longer gap in traffic empties the windows, so burn-in starts again. null = half a window.
+  max_gap_seconds: null
   max_events_per_entity: 500
+  # Idle entities are forgotten after window_seconds. This caps a flood of new ids.
+  max_entities: 200000
   features:
+    - amount           # of the event itself; all others describe earlier events
     - cnt_5m
     - amt_sum_5m
     - amt_mean_5m
@@ -54,6 +66,21 @@ model:
     n_estimators: 200
     contamination: 0.02
     random_state: 42
+
+# A second model that scores along without being used, see docs/drift_strategy.md. Nothing is
+# trained or replaced until someone calls POST /admin/model/train and /admin/model/promote.
+shadow_model:
+  train_events: 5000           # the most recent scored events
+  min_shadow_events: 2000      # events to compare before promotion is allowed
+  comparison_events: 5000
+
+# Scored events are remembered, so that POST /feedback can say later which of them were fraud, and
+# POST /admin/model/train?kind=fraud can learn from that. The file is next to the snapshot. With
+# snapshots disabled they are kept in memory only, at most 50000.
+feedback:
+  max_events: 2000000          # must cover the label delay; known frauds are always kept
+  label_delay_seconds: 604800  # an event that nobody reported after 7 days counts as normal
+  min_frauds: 50               # known frauds needed to train a model
 
 drift:
   reference_window_events: 2000
@@ -98,16 +125,51 @@ drift:
       enabled: true
       delta: 0.002
 
+  # Checks on raw event fields. They catch what the window features smooth out or never see.
+  raw_inputs:
+    enabled: true
+    # Traffic follows the clock, so compare each hour with the same hour in the reference:
+    # none | day | week (also separates weekends). "day" and "week" learn for that long first,
+    # and are only useful when a deployment runs for longer than that.
+    cycle: none
+    reference_events: 2000
+    reference_cycles: 1        # how many full days or weeks to learn from
+    reference_events_per_hour: 1000
+    window_events: 1000
+    min_samples: 200
+    numeric_fields: [amount]
+    categorical_fields: [merchant_category, country, channel, device_type]
+    alpha: 0.0001              # false-trigger chance per evaluation, split across all checks
+    min_ks: 0.10
+    min_psi: 0.10
+    tail_fraction: 0.005
+    min_tail_ratio: 3.0
+    enter_consecutive: 2
+    exit_consecutive: 2
+
+  # The same checks on a longer window. They notice smaller changes, but later, and slow natural
+  # change sets them off too. So this only warns: it does not freeze the threshold.
+  small_drift:
+    enabled: true
+    reference_events: 5000
+    window_events: 5000
+    min_samples: 2500
+    min_ks: 0.05
+    min_psi: 0.02
+    min_tail_ratio: 2.0
+
 adaptation:
   enabled: true
   target_anomaly_rate: 0.01
   min_history: 200
   history_window_size: 2000
   recompute_interval_events: 25
-  initial_threshold: 0.9972
-  min_threshold: 0.9971
+  # Set for scores after burn-in, whose 99th percentile is about 0.97 in every config.
+  # Without burn-in, scores run higher: see configs/benchmark.yaml.
+  initial_threshold: 0.968
+  min_threshold: 0.90
   max_threshold: 0.999
-  max_step: 0.0005
+  max_step: 0.005
   cooldown_seconds: 5
   audit_log_min_delta: 0.001
   audit_log_cooldown_seconds: 30
@@ -117,6 +179,7 @@ monitoring:
   log_level: INFO
   snapshot_interval_seconds: 120
   alert_buffer_size: 1000
+  alert_sink_max_bytes: 50000000
   logging:
     sample_rate: 0.01
   prometheus:
@@ -129,6 +192,8 @@ api:
   max_alerts_returned: 200
   max_request_bytes: 131072
   max_requests_per_minute_per_ip: 1200
+  # Exact origins of dashboards on other hosts. The bundled dashboard needs none.
+  cors_allowed_origins: []
 
 state:
   restore_on_startup: true
@@ -139,8 +204,10 @@ state:
     check_interval_events: 100
 
 security:
-  # Dev default only. In production use gateway auth/mTLS and secret management.
+  # Local use only. RTML_ADMIN_API_KEY overrides it, and production refuses this value.
   admin_api_key: "change-me"
+  # true: event, state and alert endpoints need x-api-key to match RTML_API_KEY.
+  require_api_key: false
 
 benchmarking:
   # Production default: keep anomaly rate in a resume-defensible band (0.5%-2%).

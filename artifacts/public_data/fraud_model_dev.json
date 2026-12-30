@@ -1,0 +1,137 @@
+{
+  "part": "dev",
+  "reported_share_of_frauds": 1.0,
+  "frauds_learned_from": 2524,
+  "report_before_promotion": {
+    "trained_on_frauds": 1893,
+    "tested_on_frauds": 631,
+    "tested_on_events": 132940,
+    "alerts": 1549,
+    "alerts_that_were_sent": {
+      "precision": 0.2356,
+      "recall": 0.5784
+    },
+    "new_model": {
+      "precision": 0.3958,
+      "recall": 0.9683
+    }
+  },
+  "test_events": 245517,
+  "test_frauds": 1142,
+  "anomaly_model": {
+    "alert_rate": 0.011127539029883877,
+    "alerts": 2732,
+    "precision": 0.22584187408491949,
+    "recall": 0.5402802101576182,
+    "cards_with_fraud": 118,
+    "cards_caught": 101,
+    "average_precision": 0.2958413520477002,
+    "reasons": {
+      "alerts_explained": 2732,
+      "share_where_reasons_are_enough": 0.9992679355783309,
+      "reasons_per_alert": 2.687042459736457,
+      "most_important": {
+        "amt_std_5m": 1033,
+        "uniq_merchant_5m": 639,
+        "amount": 482,
+        "amt_mean_5m": 325,
+        "amt_sum_5m": 152,
+        "cnt_5m": 101
+      },
+      "examples": [
+        [
+          "10 different merchants in the last day, usually 2",
+          "10 earlier events in the last day, usually 2",
+          "amounts vary by 287.76 in the last day, usually 6.43"
+        ],
+        [
+          "10 different merchants in the last day, usually 2",
+          "amounts vary by 328.15 in the last day, usually 6.43"
+        ],
+        [
+          "average amount 656.15 in the last day, usually 39.25",
+          "amounts vary by 332.00 in the last day, usually 6.43",
+          "1,312.31 spent before this in the last day, usually 77.36"
+        ],
+        [
+          "11 different merchants in the last day, usually 2",
+          "11 earlier events in the last day, usually 2",
+          "amounts vary by 277.42 in the last day, usually 6.43"
+        ],
+        [
+          "amounts vary by 320.83 in the last day, usually 6.43",
+          "11 different merchants in the last day, usually 2",
+          "11 earlier events in the last day, usually 2"
+        ]
+      ]
+    }
+  },
+  "fraud_model": {
+    "alert_rate": 0.011783298101557123,
+    "alerts": 2893,
+    "precision": 0.36812996889042515,
+    "recall": 0.9325744308231173,
+    "cards_with_fraud": 118,
+    "cards_caught": 118,
+    "average_precision": 0.9442769209785197,
+    "reasons": {
+      "alerts_explained": 2893,
+      "share_where_reasons_are_enough": 1.0,
+      "reasons_per_alert": 2.1565848600069133,
+      "most_important": {
+        "amount": 1889,
+        "hour": 473,
+        "amt_mean_5m": 427,
+        "amt_std_5m": 88,
+        "amt_sum_5m": 6,
+        "time_since_last": 6,
+        "merchant_category": 4
+      },
+      "examples": [
+        [
+          "amount 324.16, usually about 47.74",
+          "merchant category is grocery_pos"
+        ],
+        [
+          "amount 374.46, usually about 47.74"
+        ],
+        [
+          "amount 360.77, usually about 47.74"
+        ],
+        [
+          "amount 333.34, usually about 47.74"
+        ],
+        [
+          "amount 18.03, usually about 47.74",
+          "average amount 476.18 in the last day, usually 49.44"
+        ]
+      ]
+    }
+  },
+  "frauds_of_a_kind_never_reported_before": {
+    "shopping_net": {
+      "frauds": 267,
+      "recall_anomaly_model": 0.7228464419475655,
+      "recall_fraud_model": 0.9925093632958801,
+      "recall_fraud_model_that_never_saw_it": 0.8314606741573034
+    },
+    "grocery_pos": {
+      "frauds": 257,
+      "recall_anomaly_model": 0.39299610894941633,
+      "recall_fraud_model": 0.9961089494163424,
+      "recall_fraud_model_that_never_saw_it": 0.6147859922178989
+    },
+    "misc_net": {
+      "frauds": 143,
+      "recall_anomaly_model": 0.6573426573426573,
+      "recall_fraud_model": 0.986013986013986,
+      "recall_fraud_model_that_never_saw_it": 0.9370629370629371
+    },
+    "shopping_pos": {
+      "frauds": 138,
+      "recall_anomaly_model": 0.7753623188405797,
+      "recall_fraud_model": 0.9927536231884058,
+      "recall_fraud_model_that_never_saw_it": 0.8478260869565217
+    }
+  }
+}

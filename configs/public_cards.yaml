@@ -1,0 +1,14 @@
+# For scripts/evaluate_public_data.py: cards that pay two or three times a day.
+app:
+  env: evaluation
+
+feature_engineering:
+  # Chosen on January to September 2019. The *_5m features cover this window.
+  window_seconds: 86400
+
+drift:
+  raw_inputs:
+    cycle: day   # People buy other things at night than during the day.
+
+api:
+  start_background_stream: false

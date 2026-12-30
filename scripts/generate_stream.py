@@ -3,8 +3,6 @@ from __future__ import annotations
 import argparse
 import os
 
-import orjson
-
 from src.streaming.sources import DriftScenario, SyntheticTransactionSource
 from src.utils.config import load_config
 
@@ -40,7 +38,7 @@ async def main() -> None:
     n = 0
     async for e in src.stream():
         with open(args.out, "ab") as f:
-            f.write(orjson.dumps(e.model_dump()))
+            f.write(e.model_dump_json().encode())
             f.write(b"\n")
         n += 1
         if n >= args.events:
