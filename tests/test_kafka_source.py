@@ -96,6 +96,7 @@ def _source(
             dlq_topic="dlq" if producer else None, poll_timeout_ms=5,
             commit_interval_ms=commit_interval_ms,
         ),
+        Event,
         consumer_factory=lambda: consumer,
         producer_factory=lambda: producer,
     )
