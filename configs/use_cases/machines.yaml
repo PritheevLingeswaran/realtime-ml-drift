@@ -1,0 +1,21 @@
+# Watch machines for failures. Send one reading per machine every few seconds or minutes.
+# Rename, add or remove numbers so that they match your sensors. A machine is compared with its own
+# average (change), because no two machines run alike.
+events:
+  words:
+    event: reading
+    events: readings
+    entity: machine
+    entities: machines
+    problem: failure
+    problems: failures
+    confirm: Real problem
+    deny: False alarm
+  numbers:
+    temperature: {label: temperature, plural: temperatures, follow: [mean, std, change], unit: °C, decimals: 1, example: {typical: 65, spread: 4, shape: bell}}
+    vibration: {label: vibration, plural: vibration values, follow: [mean, std, change], unit: mm/s, min: 0, example: {typical: 2.2, spread: 0.25}}
+    pressure: {label: pressure, plural: pressures, follow: [mean, std, change], unit: bar, example: {typical: 8, spread: 0.3, shape: bell}}
+    current: {label: motor current, plural: motor currents, follow: [mean, std, change], unit: A, min: 0, example: {typical: 12, spread: 1, shape: bell}}
+  categories:
+    mode: {label: mode, plural: modes, examples: [running, running, running, idle]}
+  ids: {}
