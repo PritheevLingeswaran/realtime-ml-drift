@@ -7,19 +7,14 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from src.schemas.use_case import UseCase
+
 Fraction = Annotated[float, Field(ge=0, le=1)]
 PositiveInt = Annotated[int, Field(gt=0)]
 NonNegative = Annotated[float, Field(ge=0)]
-FEATURE_NAMES = (
-    "amount",
-    "cnt_5m",
-    "amt_sum_5m",
-    "amt_mean_5m",
-    "amt_std_5m",
-    "uniq_merchant_5m",
-    "uniq_country_5m",
-    "time_since_last",
-    "rate_per_min",
+NO_EXAMPLES = (
+    "streaming.source synthetic invents events, and for that every field in events needs an example. "
+    "Add them, or set api.start_background_stream to false and send events to POST /score"
 )
 MIN_KEY_LENGTH = 16
 DEFAULT_ADMIN_KEY = "change-me"
@@ -96,7 +91,8 @@ class _Features(_Section):
     max_gap_seconds: Annotated[float, Field(gt=0)] | None = None
     max_events_per_entity: Annotated[int, Field(ge=2)]
     max_entities: PositiveInt = 200_000
-    features: Annotated[list[Literal[FEATURE_NAMES]], Field(min_length=1)]  # type: ignore[valid-type]
+    # null in a file means all features of the use case.
+    features: Annotated[list[str], Field(min_length=1)]
 
 
 class _IsolationForest(_Section):
@@ -151,10 +147,8 @@ class _RawInputs(_Section):
     reference_events_per_hour: PositiveInt = 1000
     window_events: PositiveInt = 1000
     min_samples: PositiveInt = 200
-    numeric_fields: list[Literal["amount"]] = ["amount"]
-    categorical_fields: list[
-        Literal["merchant_category", "country", "channel", "device_type"]
-    ] = ["merchant_category"]
+    numeric_fields: list[str] = []
+    categorical_fields: list[str] = []
     alpha: Annotated[float, Field(gt=0, lt=1)] = 1e-4
     min_ks: Fraction = 0.10
     min_psi: NonNegative = 0.10
@@ -307,6 +301,8 @@ class _Security(_Section):
 
 class _Config(_Section):
     app: _App
+    use_case: str
+    events: UseCase
     streaming: _Streaming
     feature_engineering: _Features
     model: _Model
@@ -325,8 +321,40 @@ class _Config(_Section):
     workload: dict[str, Any] = {}
 
 
+def _field_problems(cfg: dict[str, Any]) -> list[str]:
+    """Fields that the use case does not have. Checked apart, so that all problems show at once."""
+    try:
+        case = UseCase.model_validate(cfg.get("events"))
+    except ValidationError:
+        return []  # Already reported.
+    def section(parent: dict[str, Any], key: str) -> dict[str, Any]:
+        found = parent.get(key)
+        return found if isinstance(found, dict) else {}  # A wrong type is already reported.
+
+    name = cfg.get("use_case")
+    raw = section(section(cfg, "drift"), "raw_inputs")
+    problems = []
+    for setting, used, known in (
+        ("feature_engineering.features", section(cfg, "feature_engineering").get("features"), case.features),
+        ("drift.raw_inputs.numeric_fields", raw.get("numeric_fields"), case.numbers),
+        ("drift.raw_inputs.categorical_fields", raw.get("categorical_fields"), case.categories),
+    ):
+        unknown = [str(f) for f in used if f not in known] if isinstance(used, list) else []
+        if unknown:
+            problems.append(
+                f"  {setting}: {', '.join(unknown)} not in use case {name}, which has {', '.join(known)}"
+            )
+    # Payments have a generator of their own.
+    synthetic = section(cfg, "streaming").get("source") == "synthetic"
+    invents_events = synthetic and section(cfg, "api").get("start_background_stream")
+    if invents_events and name != "payments" and not case.has_examples:
+        problems.append(f"  streaming.source: {NO_EXAMPLES}")
+    return problems
+
+
 def validate_config(cfg: dict[str, Any]) -> None:
     """Raise ConfigError with a readable list of problems."""
+    problems = []
     try:
         _Config.model_validate(cfg)
     except ValidationError as ex:
@@ -335,7 +363,9 @@ def validate_config(cfg: dict[str, Any]) -> None:
             f"  {'.'.join(str(x) for x in err['loc']) or 'config'}: {err['msg']}"
             for err in ex.errors(include_input=False, include_url=False)
         ]
-        raise ConfigError("Invalid configuration:\n" + "\n".join(problems)) from None
+    problems += _field_problems(cfg)
+    if problems:
+        raise ConfigError("Invalid configuration:\n" + "\n".join(problems))
 
 
 def admin_api_key(cfg: dict[str, Any]) -> str:
