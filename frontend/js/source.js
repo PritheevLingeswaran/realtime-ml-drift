@@ -3,7 +3,7 @@
 // A plain web server (such as the public preview) has these files but no service. It answers 404 on
 // /health, and only then the recording is used. A service that is down never turns into a recording.
 
-export const RECORDINGS = ['payments', 'logins', 'machines'];
+export const RECORDINGS = ['payments', 'logins', 'machines', 'wikipedia'];
 
 export class KeyNeeded extends Error {}
 export class Refused extends Error {}
