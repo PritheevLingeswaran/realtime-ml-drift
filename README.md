@@ -277,6 +277,15 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ## How to Run
 
+### On Windows, the short way
+
+1. Install Python 3.11: open **PowerShell** and run `winget install Python.Python.3.11`
+2. On this page, click **Code**, then **Download ZIP**, and unpack it
+3. Double-click `start_windows.bat` in the unpacked folder
+
+The first start installs what is needed and takes a few minutes. Then your browser opens with Wikipedia live. For
+invented payments instead, run `start_windows.bat demo` in a terminal. The steps below are for everything else.
+
 ### Step 1: Clone repository
 
 ```bash

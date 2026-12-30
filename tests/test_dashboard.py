@@ -50,6 +50,7 @@ def test_dashboard_gets_every_figure_it_shows(tmp_path: Path) -> None:
         assert len(files) >= 4
         for file in files:
             assert client.get(f"/{file}").status_code == 200, file
+        assert client.get("/js/app.js").headers["content-type"].startswith("text/javascript")
         assert not re.search(r"<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)", page.text)
 
 

@@ -93,3 +93,41 @@ jobs:
 
       - name: Smoke test
         run: python3 scripts/smoke_test_image.py realtime-ml-drift:test
+
+  windows:
+    # The start file for people who want to try this on their own computer.
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install with the start file
+        shell: cmd
+        run: call start_windows.bat demo install-only
+
+      - name: Start the service and open the dashboard
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "."
+          $service = Start-Process .venv\Scripts\python.exe "scripts\run_all.py --config configs\demo.yaml" -PassThru -NoNewWindow
+          foreach ($i in 1..30) {
+            Start-Sleep 2
+            try { $page = Invoke-WebRequest http://localhost:8000/ -UseBasicParsing; break } catch { }
+          }
+          if ($page.StatusCode -ne 200) { throw "the dashboard did not start" }
+          $type = (Invoke-WebRequest http://localhost:8000/js/app.js -UseBasicParsing).Headers["Content-Type"]
+          if ("$type" -notlike "text/javascript*") { throw "wrong type for the dashboard script: $type" }
+          Start-Sleep 5
+          $state = Invoke-RestMethod http://localhost:8000/state
+          if ($state.processed_events_total -lt 100) { throw "no events: $($state | ConvertTo-Json)" }
+          Stop-Process $service.Id
+
+      - name: Tests of the parts used on a desktop
+        shell: cmd
+        run: |
+          .venv\Scripts\python.exe -m pip install --disable-pip-version-check pytest==9.2.0 httpx==0.27.2
+          .venv\Scripts\python.exe -m pytest -ra tests/test_dashboard.py tests/test_use_cases.py tests/test_wikipedia_source.py tests/test_feedback_store.py tests/test_restart.py tests/test_fraud_feedback_loop.py tests/test_api_production.py

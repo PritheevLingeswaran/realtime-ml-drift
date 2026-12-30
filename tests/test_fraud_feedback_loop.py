@@ -72,7 +72,7 @@ def _recall(events: list[Event], out: list[dict]) -> float:
 @pytest.fixture
 def config(tmp_path: Path) -> str:
     path = tmp_path / "config.yaml"
-    path.write_text(CONFIG.format(path=tmp_path / "snapshot.json"), encoding="utf-8")
+    path.write_text(CONFIG.format(path=(tmp_path / "snapshot.json").as_posix()), encoding="utf-8")
     return str(path)
 
 
