@@ -1,249 +1,148 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>DriftGuard — Real-Time ML Drift Detection</title>
-  <meta name="description" content="Real-time ML model drift detection, anomaly scoring, and production monitoring dashboard">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="/static/css/style.css">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DriftGuard dashboard</title>
+  <meta name="description" content="Watches card payments: flags suspicious ones and says why, learns from reported fraud, and notices when payments change.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="css/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/red-hat-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="js/app.js"></script>
 </head>
 <body>
-<!-- Ambient aurora field -->
-<div class="aurora" aria-hidden="true">
-  <span class="aurora-blob a1"></span>
-  <span class="aurora-blob a2"></span>
-  <span class="aurora-blob a3"></span>
-</div>
-<div class="scanline" aria-hidden="true"></div>
+<a class="skip" href="#alerts">Skip to alerts</a>
 
-<div class="app">
-  <!-- ===== NAV ===== -->
-  <nav class="nav">
-    <div class="nav-brand">
-      <div class="brand-mark">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>
-        <span class="brand-ring"></span>
-      </div>
-      <div class="brand-text">
-        <span class="brand-name">DriftGuard</span>
-        <span class="brand-tag">ML Observability Platform</span>
-      </div>
+<header class="band hero" id="overview">
+  <div class="wrap">
+    <div class="bar">
+      <a class="brand" href="#overview">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 21h7l4-13 5 17 3.5-8H29"/></svg>
+        DriftGuard
+      </a>
+      <nav aria-label="Sections">
+        <a href="#alerts">Alerts</a>
+        <a href="#learning">Learning</a>
+        <a href="#system">System</a>
+      </nav>
+      <p class="source" id="source"><i></i><span>Connecting</span></p>
     </div>
 
-    <div class="nav-tabs">
-      <button class="nav-tab active">Overview</button>
-      <button class="nav-tab">Drift Analysis</button>
-      <button class="nav-tab">Alerts</button>
-      <button class="nav-tab">System</button>
+    <p class="notice" id="notice" hidden></p>
+
+    <div class="status" aria-live="polite">
+      <svg class="status-icon" viewBox="0 0 48 48" aria-hidden="true" id="statusIcon"><circle cx="24" cy="24" r="21"/><path id="statusMark" d="M15 24.5l6.5 6.5L34 18"/></svg>
+      <div>
+        <h1 id="headline">Connecting to the service</h1>
+        <p id="subline">One moment.</p>
+      </div>
+      <button class="solid" id="accept" hidden>Accept as the new normal</button>
     </div>
 
-    <div class="nav-right">
-      <div class="nav-status">
-        <div class="status-dot" id="systemStatusDot"></div>
-        <span id="systemStatusText">Connecting…</span>
-      </div>
-      <div class="live-badge">LIVE</div>
-      <span class="env-chip" id="envBadge">dev</span>
+    <div class="hero-grid">
+      <figure class="chart-main">
+        <figcaption><b>Payments flagged as suspicious</b> <span>share of recent payments</span></figcaption>
+        <div class="plot" id="chartFlagged"></div>
+      </figure>
+      <dl class="figures">
+        <div><dt>Flagged now</dt><dd id="figFlagged">–</dd><dd class="note" id="figTarget">target –</dd></div>
+        <div><dt>Payments per second</dt><dd id="figRate">–</dd><dd class="note" id="figTotal">– so far</dd></div>
+        <div><dt>Time to answer</dt><dd id="figLag">–</dd><dd class="note">95% are faster</dd></div>
+        <div><dt>Model in use</dt><dd class="word" id="figModel">–</dd><dd class="note" id="figVersion">version –</dd></div>
+      </dl>
     </div>
-  </nav>
+  </div>
+</header>
 
-  <!-- ===== MAIN ===== -->
-  <main class="main">
-
-    <!-- ===== COMMAND BAR: GAUGE + KPI STRIP ===== -->
-    <section class="command-bar">
-      <!-- Radial drift gauge centerpiece -->
-      <div class="panel gauge-panel">
-        <div class="panel-header">
-          <div class="panel-title"><span class="dot-accent"></span>Drift Intelligence</div>
-          <span class="panel-badge badge-cyan">Real-time</span>
-        </div>
-        <div class="gauge-wrap">
-          <svg class="gauge" viewBox="0 0 200 200" role="img" aria-label="Drift score gauge">
-            <defs>
-              <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="var(--emerald)"/>
-                <stop offset="55%" stop-color="var(--cyan)"/>
-                <stop offset="100%" stop-color="var(--magenta)"/>
-              </linearGradient>
-            </defs>
-            <circle class="gauge-track" cx="100" cy="100" r="82"/>
-            <circle class="gauge-arc" id="gaugeArc" cx="100" cy="100" r="82"/>
-          </svg>
-          <div class="gauge-center">
-            <div class="gauge-value" id="gaugeValue">0.000</div>
-            <div class="gauge-caption">DRIFT SCORE</div>
-            <div id="driftStatus" class="gauge-status">
-              <span class="drift-badge stable">✓ STABLE</span>
-            </div>
+<main>
+  <section class="band" id="alerts" aria-labelledby="alertsTitle">
+    <div class="wrap">
+      <div class="head">
+        <h2 id="alertsTitle">Suspicious payments, and why</h2>
+        <div class="filters">
+          <div class="choice" role="group" aria-label="Severity" id="severity">
+            <button aria-pressed="true" data-severity="">All</button>
+            <button aria-pressed="false" data-severity="high">High</button>
+            <button aria-pressed="false" data-severity="medium">Medium</button>
+            <button aria-pressed="false" data-severity="low">Low</button>
           </div>
-        </div>
-        <div class="gauge-foot">
-          <div class="gauge-foot-item">
-            <span class="gf-label">Drift score</span>
-            <span class="gf-val" id="driftScoreVal">0.000</span>
-          </div>
-          <div class="gauge-foot-item">
-            <span class="gf-label">Recent anomaly</span>
-            <span class="gf-val" id="metricAnomalyRecent">0.0000</span>
-          </div>
+          <label class="search"><span class="hidden">Find an account</span><input id="search" type="search" placeholder="Find an account" autocomplete="off"></label>
         </div>
       </div>
-
-      <!-- KPI strip -->
-      <div class="kpi-strip">
-        <div class="metric-card" data-accent="cyan">
-          <div class="metric-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="var(--cyan)" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-            Anomaly Rate
-          </div>
-          <div class="metric-value cyan" id="metricScore">0.0000</div>
-          <div class="metric-sub">Current event anomaly rate <span class="tag tag-stable">LIVE</span></div>
-          <div class="spark" id="sparkScore"></div>
+      <div class="split">
+        <div class="list-side">
+          <button class="fresh" id="fresh" hidden></button>
+          <ul class="list" id="list"></ul>
         </div>
-
-        <div class="metric-card" data-accent="magenta">
-          <div class="metric-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="var(--magenta)" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-            Current Threshold
-          </div>
-          <div class="metric-value magenta" id="metricThreshold">0.0000</div>
-          <div class="metric-sub">Adaptive score threshold</div>
-          <div class="spark" id="sparkThreshold"></div>
-        </div>
-
-        <div class="metric-card" data-accent="emerald">
-          <div class="metric-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            Adaptation
-          </div>
-          <div class="metric-value emerald" id="metricAdapt" style="font-size:1.5rem">ACTIVE</div>
-          <div class="metric-sub">Guarded threshold controller</div>
-        </div>
-
-        <div class="metric-card" data-accent="amber">
-          <div class="metric-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="var(--amber)" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            Processing Lag
-          </div>
-          <div class="metric-value amber" id="metricLag">0.0ms</div>
-          <div class="metric-sub">Event-to-score latency</div>
-          <div class="spark" id="sparkLag"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===== CONTENT GRID ===== -->
-    <section class="content-grid">
-      <!-- CHART -->
-      <div class="panel">
-        <div class="panel-header">
-          <div class="panel-title"><span class="dot-accent"></span>Live Signal Monitor</div>
-          <span class="panel-badge badge-cyan">Streaming · 2s</span>
-        </div>
-        <div class="chart-container">
-          <canvas id="driftChart"></canvas>
-        </div>
-        <div class="score-form">
-          <button class="score-btn" id="scoreBtn" onclick="sendTestEvent()">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>
-            Send Test Event
-          </button>
-          <div id="scoreResult" class="score-result"></div>
-        </div>
+        <article class="detail" id="detail" aria-live="polite"></article>
       </div>
 
-      <!-- ALERTS -->
-      <div class="panel">
-        <div class="panel-header">
-          <div class="panel-title"><span class="dot-accent magenta"></span>Alert Timeline</div>
-          <span class="panel-badge badge-magenta" id="alertCount">0</span>
-        </div>
-        <div class="alerts-list" id="alertsList">
-          <div class="empty-state">
-            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg>
-            <span>No alerts — system healthy</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ===== BOTTOM GRID ===== -->
-    <section class="bottom-grid">
-      <!-- LATENCY -->
-      <div class="panel">
-        <div class="panel-header">
-          <div class="panel-title"><span class="dot-accent"></span>Latency Distribution</div>
-        </div>
-        <div class="latency-row">
-          <span class="latency-label">p50</span>
-          <div class="latency-bar-bg"><div class="latency-bar-fill" id="lagP50" style="width:0%"></div></div>
-          <span class="latency-val" id="lagP50Val">— ms</span>
-        </div>
-        <div class="latency-row">
-          <span class="latency-label">p95</span>
-          <div class="latency-bar-bg"><div class="latency-bar-fill" id="lagP95" style="width:0%"></div></div>
-          <span class="latency-val" id="lagP95Val">— ms</span>
-        </div>
-        <div class="latency-row">
-          <span class="latency-label">Max</span>
-          <div class="latency-bar-bg"><div class="latency-bar-fill accent-magenta" id="lagP99" style="width:0%"></div></div>
-          <span class="latency-val" id="lagP99Val">— ms</span>
-        </div>
-      </div>
-
-      <!-- SYSTEM -->
-      <div class="panel">
-        <div class="panel-header">
-          <div class="panel-title"><span class="dot-accent"></span>System Health</div>
-        </div>
-        <table class="feature-table">
-          <tbody>
-            <tr><td>Queue Depth</td><td id="queueDepth">0</td></tr>
-            <tr><td>Queue p95</td><td id="queueP95">0</td></tr>
-            <tr><td>Dropped Events</td><td id="droppedEvents">0</td></tr>
-            <tr><td>Duplicate Events</td><td id="duplicateEvents">0</td></tr>
-            <tr><td>Adaptation</td><td><span id="adaptFrozen" class="score-pill ok">ACTIVE</span></td></tr>
-            <tr><td>Freeze Reason</td><td id="freezeReason" style="font-size:0.72rem">—</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <!-- PIPELINE -->
-      <div class="panel">
-        <div class="panel-header">
-          <div class="panel-title"><span class="dot-accent"></span>Pipeline Config</div>
-        </div>
-        <table class="feature-table">
-          <tbody>
-            <tr><td>Model</td><td><span class="score-pill ok">IsolationForest</span></td></tr>
-            <tr><td>Drift Method</td><td>PSI + KS + ADWIN</td></tr>
-            <tr><td>Threshold</td><td>Adaptive</td></tr>
-            <tr><td>Features</td><td>8 streaming</td></tr>
-            <tr><td>Ingestion</td><td>Backpressure</td></tr>
-            <tr><td>Dedup</td><td>Hash-ring 200K</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <!-- ===== STATUS BAR ===== -->
-  <footer class="status-bar">
-    <div class="status-item">Last snapshot <span class="val" id="lastSnapshot">—</span></div>
-    <div class="status-item">Model <span class="val" id="modelReady">—</span></div>
-    <div class="status-item">Session <span class="val" id="uptime">0m 0s</span></div>
-    <div class="status-item">Drop rate <span class="val" id="dropRate">0.00%</span></div>
-    <div class="status-item">
-      <div class="stream-pulse"></div>
-      <span class="val">Streaming</span>
+      <form class="try" id="try" hidden>
+        <h3>Try a payment</h3>
+        <p>Send one through the live service and see what it says.</p>
+        <label>Account <input id="tryAccount" name="entity_id" value="acct_000001" maxlength="256" required></label>
+        <label>Amount <input id="tryAmount" name="amount" type="number" min="0" max="1000000" step="0.01" value="480" required></label>
+        <label>Category
+          <select id="tryCategory" name="merchant_category"><option>electronics</option><option>grocery</option><option>travel</option><option>dining</option><option>gaming</option></select>
+        </label>
+        <label>Channel
+          <select id="tryChannel" name="channel"><option>web</option><option>mobile</option><option>pos</option></select>
+        </label>
+        <button class="solid">Check payment</button>
+        <output id="tryResult" for="tryAccount tryAmount tryCategory tryChannel"></output>
+      </form>
     </div>
-  </footer>
-</div>
+  </section>
 
-<script src="/static/js/app.js"></script>
+  <section class="band tinted" id="learning" aria-labelledby="learningTitle">
+    <div class="wrap">
+      <div class="head">
+        <div>
+          <h2 id="learningTitle">It learns from your answers</h2>
+          <p class="lead" id="learningLead">Every alert you mark teaches the next model. A new model first runs silently next to the current one, and is used only after you approve it.</p>
+        </div>
+        <button class="quiet" id="unlock">Unlock with the admin key</button>
+      </div>
+      <ol class="steps" id="steps"></ol>
+      <div id="quality"></div>
+    </div>
+  </section>
+
+  <section class="band" id="system" aria-labelledby="systemTitle">
+    <div class="wrap">
+      <div class="head"><h2 id="systemTitle">How the service is doing</h2></div>
+      <div class="small-charts">
+        <figure><figcaption><b>Payments per second</b></figcaption><div class="plot small" id="chartRate"></div></figure>
+        <figure><figcaption><b>Time to answer</b> <span>milliseconds, 95% are faster</span></figcaption><div class="plot small" id="chartLag"></div></figure>
+        <figure><figcaption><b>Drift score</b> <span>how unlike before accounts behave</span></figcaption><div class="plot small" id="chartDrift"></div></figure>
+        <figure><figcaption><b>Alert threshold</b> <span>payments scoring higher are flagged</span></figcaption><div class="plot small" id="chartThreshold"></div></figure>
+      </div>
+      <dl class="facts" id="facts"></dl>
+      <details class="table-view">
+        <summary>Show the charts as a table</summary>
+        <div class="scroll"><table id="historyTable"></table></div>
+      </details>
+    </div>
+  </section>
+</main>
+
+<footer class="band foot">
+  <div class="wrap">
+    <p>DriftGuard flags suspicious payments, says why, and notices when payments change.</p>
+    <a href="https://github.com/PritheevLingeswaran/realtime-ml-drift">Code, results and limits on GitHub</a>
+  </div>
+</footer>
+
+<dialog id="keyDialog" aria-labelledby="keyTitle">
+  <form method="dialog" id="keyForm">
+    <h2 id="keyTitle">Admin key</h2>
+    <p id="keyText"></p>
+    <label>Key <input id="keyInput" type="password" autocomplete="off" required></label>
+    <p class="error" id="keyError" hidden>That key was not accepted.</p>
+    <div class="actions"><button class="quiet" type="button" id="keyCancel">Cancel</button><button class="solid" value="ok">Continue</button></div>
+  </form>
+</dialog>
+<p class="toast" id="toast" role="status"></p>
 </body>
 </html>
