@@ -13,7 +13,6 @@ streaming:
 
 feature_engineering:
   # Shorter than the 300s default so the demo fits in a few minutes.
-  # The *_5m feature names are fixed in code, so here they cover 60 seconds.
   window_seconds: 60
 
 feedback:
