@@ -118,11 +118,18 @@ function showStatus() {
   setText('subline', subline);
   $('accept').hidden = !s.drift_active || source.recorded;
 
-  const perSecond = rates();
-  const recent = perSecond.slice(-5);
+  // Slow streams are easier to read per minute.
+  let speed = rates();
+  const recent = speed.slice(-15);
+  const average = recent.length ? recent.reduce((a, p) => a + p.v, 0) / recent.length : null;
+  const perMinute = average !== null && average < 5;
+  if (perMinute) speed = speed.map((p) => ({ t: p.t, v: p.v * 60 }));
+  const speedTitle = `${capital(words.events)} per ${perMinute ? 'minute' : 'second'}`;
+  setText('rateTitle', speedTitle);
+  setText('rateChartTitle', speedTitle);
   setText('figFlagged', s.model_ready ? percent(s.anomaly_rate) : '–');
   setText('figTarget', `target ${percent(s.target_anomaly_rate, 0)}`);
-  setText('figRate', recent.length ? whole.format(Math.round(recent.reduce((a, p) => a + p.v, 0) / recent.length)) : '–');
+  setText('figRate', average === null ? '–' : whole.format(Math.round(average * (perMinute ? 60 : 1))));
   setText('figTotal', `${whole.format(s.processed_events_total)} so far`);
   setText('figLag', s.model_ready ? millis(s.processing_lag_p95_seconds) : '–');
   setText('figModel', s.model_kind === 'fraud' ? `Learned from ${words.problems}` : 'Finds the unusual');
@@ -146,7 +153,7 @@ function showStatus() {
     moments,
     empty: s.model_ready ? `Waiting for ${words.events}` : 'The chart starts when the model is ready',
   });
-  charts.rate.update(perSecond, { name: `${capital(words.events)} per second`, format: (v) => whole.format(Math.round(v)), min: 1 });
+  charts.rate.update(speed, { name: speedTitle, format: (v) => whole.format(Math.round(v)), min: 1 });
   charts.lag.update(line('processing_lag_p95_seconds').map((p) => ({ t: p.t, v: p.v * 1000 })), {
     name: 'Time to answer',
     format: (v, axis) => (axis ? `${+v.toFixed(2)}` : `${v.toFixed(2)} ms`),
@@ -251,6 +258,13 @@ function reasonItem(r) {
   return item;
 }
 
+// Only for use cases that say where an event can be looked at.
+function link(a) {
+  if (!useCase?.link?.startsWith('https://')) return '';
+  const href = useCase.link.replace('{event_id}', encodeURIComponent(a.event_id));
+  return h('p', { className: 'look' }, h('a', { href, target: '_blank', rel: 'noreferrer' }, `Look at this ${words.event}`));
+}
+
 function showDetail() {
   const a = selected;
   if (!a) {
@@ -274,6 +288,7 @@ function showDetail() {
     a.reasons.length
       ? h('ul', { className: 'reasons' }, ...a.reasons.map(reasonItem))
       : h('p', { className: 'lead' }, 'No single value stands out. The combination is unusual.'),
+    link(a),
     h('div', { className: 'answer' }, ...answering));
 }
 
@@ -483,8 +498,6 @@ function showUseCase() {
   const events = capital(words.events);
   setText('flaggedTitle', `${events} flagged`);
   setText('flaggedNote', `share of recent ${words.events}`);
-  setText('rateTitle', `${events} per second`);
-  setText('rateChartTitle', `${events} per second`);
   setText('alertsTitle', `Flagged ${words.events}, and why`);
   setText('searchLabel', `Find by ${words.entity}`);
   $('search').placeholder = `Find by ${words.entity}`;
