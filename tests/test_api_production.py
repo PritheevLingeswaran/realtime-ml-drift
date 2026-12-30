@@ -191,7 +191,7 @@ def test_failed_stream_restarts_and_shows_in_readiness(
             return
             yield
 
-    monkeypatch.setattr(runner, "_build_source", lambda _cfg: (Flaky(), False))
+    monkeypatch.setattr(runner, "_build_source", lambda *_: (Flaky(), False))
     state = build_state(_config(tmp_path))
     asyncio.run(asyncio.wait_for(run_stream_forever(state, initial_backoff_s=0.01), 5))
     assert attempts == 3
