@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DriftGuard dashboard</title>
-  <meta name="description" content="Watches card payments: flags suspicious ones and says why, learns from reported fraud, and notices when payments change.">
+  <meta name="description" content="Watches a stream of events, such as payments, logins or machine readings: flags unusual ones and says why, learns from reports, and notices when things change.">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="css/icon.svg" type="image/svg+xml">
   <link rel="preload" href="fonts/red-hat-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -29,7 +29,10 @@
       <p class="source" id="source"><i></i><span>Connecting</span></p>
     </div>
 
-    <p class="notice" id="notice" hidden></p>
+    <div class="notice" id="notice" hidden>
+      <div class="choice" role="group" aria-label="What to watch" id="useCases"></div>
+      <p id="about"></p>
+    </div>
 
     <div class="status" aria-live="polite">
       <svg class="status-icon" viewBox="0 0 48 48" aria-hidden="true" id="statusIcon"><circle cx="24" cy="24" r="21"/><path id="statusMark" d="M15 24.5l6.5 6.5L34 18"/></svg>
@@ -42,12 +45,12 @@
 
     <div class="hero-grid">
       <figure class="chart-main">
-        <figcaption><b>Payments flagged as suspicious</b> <span>share of recent payments</span></figcaption>
+        <figcaption><b id="flaggedTitle">Flagged</b> <span id="flaggedNote"></span></figcaption>
         <div class="plot" id="chartFlagged"></div>
       </figure>
       <dl class="figures">
         <div><dt>Flagged now</dt><dd id="figFlagged">–</dd><dd class="note" id="figTarget">target –</dd></div>
-        <div><dt>Payments per second</dt><dd id="figRate">–</dd><dd class="note" id="figTotal">– so far</dd></div>
+        <div><dt id="rateTitle">Per second</dt><dd id="figRate">–</dd><dd class="note" id="figTotal">– so far</dd></div>
         <div><dt>Time to answer</dt><dd id="figLag">–</dd><dd class="note">95% are faster</dd></div>
         <div><dt>Model in use</dt><dd class="word" id="figModel">–</dd><dd class="note" id="figVersion">version –</dd></div>
       </dl>
@@ -59,7 +62,7 @@
   <section class="band" id="alerts" aria-labelledby="alertsTitle">
     <div class="wrap">
       <div class="head">
-        <h2 id="alertsTitle">Suspicious payments, and why</h2>
+        <h2 id="alertsTitle">What was flagged, and why</h2>
         <div class="filters">
           <div class="choice" role="group" aria-label="Severity" id="severity">
             <button aria-pressed="true" data-severity="">All</button>
@@ -67,7 +70,7 @@
             <button aria-pressed="false" data-severity="medium">Medium</button>
             <button aria-pressed="false" data-severity="low">Low</button>
           </div>
-          <label class="search"><span class="hidden">Find an account</span><input id="search" type="search" placeholder="Find an account" autocomplete="off"></label>
+          <label class="search"><span class="hidden" id="searchLabel">Find</span><input id="search" type="search" autocomplete="off"></label>
         </div>
       </div>
       <div class="split">
@@ -79,18 +82,11 @@
       </div>
 
       <form class="try" id="try" hidden>
-        <h3>Try a payment</h3>
+        <h3 id="tryTitle">Try it</h3>
         <p>Send one through the live service and see what it says.</p>
-        <label>Account <input id="tryAccount" name="entity_id" value="acct_000001" maxlength="256" required></label>
-        <label>Amount <input id="tryAmount" name="amount" type="number" min="0" max="1000000" step="0.01" value="480" required></label>
-        <label>Category
-          <select id="tryCategory" name="merchant_category"><option>electronics</option><option>grocery</option><option>travel</option><option>dining</option><option>gaming</option></select>
-        </label>
-        <label>Channel
-          <select id="tryChannel" name="channel"><option>web</option><option>mobile</option><option>pos</option></select>
-        </label>
-        <button class="solid">Check payment</button>
-        <output id="tryResult" for="tryAccount tryAmount tryCategory tryChannel"></output>
+        <div class="fields" id="tryFields"></div>
+        <button class="solid">Check</button>
+        <output id="tryResult"></output>
       </form>
     </div>
   </section>
@@ -100,7 +96,7 @@
       <div class="head">
         <div>
           <h2 id="learningTitle">It learns from your answers</h2>
-          <p class="lead" id="learningLead">Every alert you mark teaches the next model. A new model first runs silently next to the current one, and is used only after you approve it.</p>
+          <p class="lead">Every alert you mark teaches the next model. A new model first runs silently next to the current one, and is used only after you approve it. <span id="learningNote"></span></p>
         </div>
         <button class="quiet" id="unlock">Unlock with the admin key</button>
       </div>
@@ -113,10 +109,10 @@
     <div class="wrap">
       <div class="head"><h2 id="systemTitle">How the service is doing</h2></div>
       <div class="small-charts">
-        <figure><figcaption><b>Payments per second</b></figcaption><div class="plot small" id="chartRate"></div></figure>
+        <figure><figcaption><b id="rateChartTitle">Per second</b></figcaption><div class="plot small" id="chartRate"></div></figure>
         <figure><figcaption><b>Time to answer</b> <span>milliseconds, 95% are faster</span></figcaption><div class="plot small" id="chartLag"></div></figure>
-        <figure><figcaption><b>Drift score</b> <span>how unlike before accounts behave</span></figcaption><div class="plot small" id="chartDrift"></div></figure>
-        <figure><figcaption><b>Alert threshold</b> <span>payments scoring higher are flagged</span></figcaption><div class="plot small" id="chartThreshold"></div></figure>
+        <figure><figcaption><b>Drift score</b> <span id="driftNote"></span></figcaption><div class="plot small" id="chartDrift"></div></figure>
+        <figure><figcaption><b>Alert threshold</b> <span>higher scores are flagged</span></figcaption><div class="plot small" id="chartThreshold"></div></figure>
       </div>
       <dl class="facts" id="facts"></dl>
       <details class="table-view">
@@ -129,7 +125,7 @@
 
 <footer class="band foot">
   <div class="wrap">
-    <p>DriftGuard flags suspicious payments, says why, and notices when payments change.</p>
+    <p>DriftGuard flags what is unusual, says why, learns from your answers, and notices when things change.</p>
     <a href="https://github.com/PritheevLingeswaran/realtime-ml-drift">Code, results and limits on GitHub</a>
   </div>
 </footer>
