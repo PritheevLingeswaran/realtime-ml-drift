@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from src.feature_engineering.featurizer import Row
+from src.schemas.use_case import UseCase
 
 MAX_REASONS = 3
 
@@ -22,7 +23,7 @@ class Explainable(Protocol):
 
 
 def explain(
-    scorer: Explainable, row: Row, threshold: float, window_seconds: float
+    scorer: Explainable, row: Row, threshold: float, window_seconds: float, case: UseCase
 ) -> list[dict[str, Any]]:
     """The reasons, most important first."""
     typical = scorer.typical
@@ -55,10 +56,12 @@ def explain(
             "feature": name,
             "value": row[name],
             "typical": typical[name],
+            "value_text": value_text(name, row[name], case),
+            "typical_text": value_text(name, typical[name], case),
             # With a typical value here. If that alone is not enough to prevent the alert, then
             # with typical values in the reasons before it as well.
             "score_without": score,
-            "text": describe(name, row, typical, window_seconds),
+            "text": describe(name, row, typical, window_seconds, case),
         }
         for name, score in chosen
     ]
@@ -77,32 +80,60 @@ def _span(seconds: float) -> str:
     return f"{n} second{'' if n == 1 else 's'}"
 
 
-def describe(name: str, row: Row, typical: Row, window_seconds: float) -> str:
+def describe(name: str, row: Row, typical: Row, window_seconds: float, case: UseCase) -> str:
+    """A short sentence about one value. `case` gives the words and units."""
+    words = case.words
     value, usual = row[name], typical[name]
-    if isinstance(value, str) or isinstance(usual, str):
-        return f"{name.replace('_', ' ')} is {value}"
+    if name in case.categories or isinstance(value, str) or isinstance(usual, str):
+        label = case.categories[name].label if name in case.categories else name.replace("_", " ")
+        return f"{label} is {value}"
     window = _span(window_seconds).removeprefix("1 ")
-    if name == "amount":
-        earlier, mean = float(row.get("cnt_5m", 0.0)), float(row.get("amt_mean_5m", 0.0))
+    if name in case.numbers:
+        number = case.numbers[name]
+        earlier, mean = float(row.get("count", 0.0)), float(row.get(f"{name}_mean", 0.0))
         if earlier >= 3 and mean > 0 and value >= 2 * mean:
-            return f"amount {value:,.2f} is {value / mean:.0f} times this account's average of {mean:,.2f}"
-        return f"amount {value:,.2f}, usually about {usual:,.2f}"
+            times = f"{value / mean:.0f} times this {words.entity}'s average of {number.text(mean, average=True)}"
+            return f"{number.label} {number.text(value)} is {times}"
+        return f"{number.label} {number.text(value)}, usually about {number.text(usual)}"
     if name == "time_since_last":
         if value >= window_seconds:
-            return f"no other event of this account in the last {window}"
-        return f"{_span(value)} after the previous event, usually {_span(usual)}"
+            return f"no other {words.event} of this {words.entity} in the last {window}"
+        return f"{_span(value)} after the previous {words.event}, usually {_span(usual)}"
     if name == "hour":
         return f"time is between {value:02.0f}:00 and {(value + 1) % 24:02.0f}:00 UTC"
-    texts = {
-        "cnt_5m": ("{:.0f} earlier events", "{:.0f}"),
-        "amt_sum_5m": ("{:,.2f} spent before this", "{:,.2f}"),
-        "amt_mean_5m": ("average amount {:,.2f}", "{:,.2f}"),
-        "amt_std_5m": ("amounts vary by {:,.2f}", "{:,.2f}"),
-        "uniq_merchant_5m": ("{:.0f} different merchants", "{:.0f}"),
-        "uniq_country_5m": ("{:.0f} different countries", "{:.0f}"),
-        "rate_per_min": ("{:.3g} events per minute", "{:.3g}"),
-    }
-    if name not in texts:
-        return f"{name.replace('_', ' ')} {value:g}, usually {usual:g}"
-    text, usual_text = texts[name]
-    return f"{text.format(value)} in the last {window}, usually {usual_text.format(usual)}"
+    if name == "count":
+        noun = words.event if value == 1 else words.events
+        return f"{value:.0f} earlier {noun} in the last {window}, usually {usual:.0f}"
+    if name == "rate_per_min":
+        return f"{value:.3g} {words.events} per minute in the last {window}, usually {usual:.3g}"
+    for field in case.counted:
+        if name == f"unique_{field}":
+            described = case.ids.get(field) or case.categories[field]
+            noun = described.label if value == 1 else described.plural
+            return f"{value:.0f} different {noun} in the last {window}, usually {usual:.0f}"
+    for field, number in case.numbers.items():
+        if name == f"{field}_change":
+            side = "above" if value > 0 else "below"
+            return f"{number.label} is {number.text(abs(value), average=True)} {side} this {words.entity}'s average"
+        sentence = {
+            f"{field}_sum": f"{number.label} adds up to {number.text(value)}",
+            f"{field}_mean": f"average {number.label} {number.text(value, average=True)}",
+            f"{field}_std": f"{number.plural} vary by {number.text(value, average=True)}",
+        }.get(name)
+        if sentence:
+            usually = number.text(usual, average=not name.endswith("_sum"))
+            return f"{sentence} in the last {window}, usually {usually}"
+    return f"{name.replace('_', ' ')} {value:g}, usually {usual:g}"
+
+
+def value_text(name: str, value: float | str, case: UseCase) -> str:
+    if isinstance(value, str):
+        return value
+    if name == "time_since_last":
+        return _span(value)
+    for field, number in case.numbers.items():
+        if name in (field, f"{field}_sum"):
+            return number.text(value)
+        if name in (f"{field}_mean", f"{field}_std", f"{field}_change"):
+            return number.text(value, average=True)
+    return f"{value:,.0f}" if value == int(value) else f"{value:.3g}"

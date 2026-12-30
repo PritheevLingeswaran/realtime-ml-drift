@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
@@ -52,14 +53,30 @@ def test_dashboard_gets_every_figure_it_shows(tmp_path: Path) -> None:
         assert not re.search(r"<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)", page.text)
 
 
-def test_recording_has_the_figures_of_the_current_service(tmp_path: Path) -> None:
-    recording = json.loads((FRONTEND / "demo" / "recording.json").read_text(encoding="utf-8"))
+RECORDINGS = sorted((FRONTEND / "demo").glob("*.json"))
+
+
+@pytest.mark.parametrize("path", RECORDINGS, ids=lambda p: p.stem)
+def test_recording_has_the_figures_of_the_current_service(path: Path, tmp_path: Path) -> None:
+    recording = json.loads(path.read_text(encoding="utf-8"))
     config = tmp_path / "config.yaml"
     config.write_text(CONFIG, encoding="utf-8")
     with TestClient(create_app(str(config))) as client:
         expected = set(client.get("/state").json())
+        described = client.get("/use_case").json()
     for frame in recording["frames"]:
         assert set(frame["state"]) == expected
+        for alert in frame["new_alerts"]:
+            assert all({"value_text", "typical_text"} <= set(r) for r in alert["reasons"])
+    assert set(recording["use_case"]) == set(described)
+    assert recording["use_case"]["name"] == path.stem
     kinds = [f["state"]["model_kind"] for f in recording["frames"]]
     assert (kinds[0], kinds[-1]) == ("anomaly", "fraud")
-    assert "recording" in recording["about"] and "simulated" in recording["about"]
+    assert any(f["state"]["drift_active"] for f in recording["frames"])
+    assert "recording" in recording["about"]
+
+
+def test_every_recording_is_offered() -> None:
+    source = (FRONTEND / "js" / "source.js").read_text(encoding="utf-8")
+    offered = re.search(r"RECORDINGS = \[(.*?)\]", source)
+    assert offered and sorted(re.findall(r"\w+", offered[1])) == [p.stem for p in RECORDINGS]

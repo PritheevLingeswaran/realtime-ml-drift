@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
+
+from src.schemas.use_case import UseCase
 
 
 def deep_merge(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
@@ -23,6 +26,25 @@ def load_yaml(path: str) -> dict[str, Any]:
         return yaml.safe_load(f) or {}
 
 
+def _use_case_path(name: str) -> str:
+    return name if name.endswith((".yaml", ".yml")) else f"configs/use_cases/{name}.yaml"
+
+
+def _fill_in_fields(cfg: dict[str, Any]) -> None:
+    """Settings that list fields use all fields of the use case when they are null."""
+    try:
+        case = UseCase.model_validate(cfg.get("events"))
+    except ValidationError:
+        return  # validate_config reports this together with all other problems.
+    for section, key, everything in (
+        (cfg.get("feature_engineering"), "features", case.features),
+        (cfg.get("drift", {}).get("raw_inputs"), "numeric_fields", list(case.numbers)),
+        (cfg.get("drift", {}).get("raw_inputs"), "categorical_fields", list(case.categories)),
+    ):
+        if section is not None and section.get(key) is None:
+            section[key] = everything
+
+
 @dataclass(frozen=True)
 class AppConfig:
     raw: dict[str, Any]
@@ -36,28 +58,25 @@ def load_config(config_path: str | None) -> AppConfig:
     """
     Load config using a production pattern:
     - Always load configs/base.yaml first
+    - Then the use case: what an event is (USE_CASE, or use_case in any of the files)
     - Then merge an optional env override file (dev/prod) on top
     - Then merge optional overlays from CONFIG_OVERLAYS env var
     - Then apply small env var overrides (see .env.example)
     """
     default_base = os.environ.get("CONFIG_BASE", "configs/base.yaml")
-    base_cfg = load_yaml(default_base)
+    cfg = load_yaml(default_base)
 
-    # If user passes --config, treat it as an override overlay, not a replacement.
-    if config_path:
-        override_cfg = load_yaml(config_path)
-        cfg = deep_merge(base_cfg, override_cfg)
-    else:
-        # If no explicit file passed, use CONFIG_PATH as override if provided.
-        override_path = os.environ.get("CONFIG_PATH")
-        cfg = base_cfg
-        if override_path and override_path != default_base:
-            cfg = deep_merge(cfg, load_yaml(override_path))
+    # --config, or else CONFIG_PATH, is an overlay on the base and not a replacement.
+    # More overlays can follow, separated by commas.
+    override_path = config_path or os.environ.get("CONFIG_PATH")
+    paths = [override_path] if override_path and (config_path or override_path != default_base) else []
+    paths += [x.strip() for x in os.environ.get("CONFIG_OVERLAYS", "").split(",") if x.strip()]
+    overlays = [load_yaml(p) for p in paths]
 
-    # Optional additive overlays (comma-separated)
-    overlays = os.environ.get("CONFIG_OVERLAYS", "")
-    for p in [x.strip() for x in overlays.split(",") if x.strip()]:
-        cfg = deep_merge(cfg, load_yaml(p))
+    names = [os.environ.get("USE_CASE"), *(o.get("use_case") for o in reversed(overlays)), cfg.get("use_case")]
+    use_case = str(next((n for n in names if n), "payments"))
+    for overlay in (load_yaml(_use_case_path(use_case)), *overlays, {"use_case": use_case}):
+        cfg = deep_merge(cfg, overlay)
 
     # Minimal env overrides
     cfg.setdefault("app", {})
@@ -85,4 +104,5 @@ def load_config(config_path: str | None) -> AppConfig:
     port = os.environ.get("API_PORT")
     cfg["api"]["port"] = int(port) if port else int(cfg["api"].get("port", 8000))
 
+    _fill_in_fields(cfg)
     return AppConfig(raw=cfg)

@@ -1,0 +1,24 @@
+# What one event is, which fields it has, and what to call things. See docs/use_cases.md.
+events:
+  words:
+    event: payment
+    events: payments
+    entity: account
+    entities: accounts
+    problem: fraud
+    problems: frauds
+    confirm: Fraud
+    deny: Not fraud
+  # Values that are compared as numbers. For each one the service also follows the total, the average
+  # and the variation per account.
+  numbers:
+    amount: {label: amount, plural: amounts, min: 0}
+  # A few known values, such as a country. The learned model uses them directly.
+  categories:
+    merchant_category: {label: merchant category, plural: merchant categories}
+    country: {label: country, plural: countries, count_different: true}
+    channel: {label: channel, plural: channels, values: [web, mobile, pos]}
+    device_type: {label: device type, plural: device types, values: [ios, android, desktop, unknown], default: unknown}
+  # Names with very many values. Only the number of different ones per account is used.
+  ids:
+    merchant_id: {label: merchant, plural: merchants}

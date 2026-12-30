@@ -46,7 +46,6 @@ def load(path: Path) -> tuple[list[Row], np.ndarray, np.ndarray]:
             t = float(r["Time"])
             row: Row = {name: float(r[name]) for name in BANK_FEATURES}
             row |= {"amount": float(r["Amount"]), "hour": t % DAY // 3600}
-            row |= {"merchant_category": "?", "country": "?", "channel": "?", "device_type": "?"}
             rows.append(row)
             fraud.append(r["Class"] == "1")
             seconds.append(t)
@@ -103,7 +102,7 @@ def evaluate(
             ts=seconds[first_day],
             was_flagged=np.zeros(len(learn), dtype=bool),
         )
-        model = train_and_test(data, numeric, int(cfg["feedback"]["min_frauds"]))
+        model = train_and_test(data, numeric, [], int(cfg["feedback"]["min_frauds"]))
         unusual = np.array([s for i in range(0, len(test), 2000) for s, _ in anomaly.score_batch(test[i : i + 2000])])
         result[name] = {
             "anomaly model": quality(unusual, truth),

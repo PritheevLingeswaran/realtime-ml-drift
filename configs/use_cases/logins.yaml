@@ -1,0 +1,24 @@
+# Watch logins for stolen accounts. Send every login attempt, also the failed ones.
+events:
+  words:
+    event: login
+    events: logins
+    entity: user
+    entities: users
+    problem: takeover
+    problems: takeovers
+    confirm: Stolen account
+    deny: Real user
+  numbers:
+    failed_attempts: {label: failed attempts, plural: numbers of failed attempts, min: 0, decimals: 0, example: {typical: 0.4, spread: 0.7}}
+  categories:
+    country: {label: country, plural: countries, count_different: true, examples: [US, IN, GB, DE]}
+    method: {label: login method, plural: login methods, values: [password, code, passkey]}
+    device_type: {label: device type, plural: device types, values: [ios, android, desktop, unknown], default: unknown}
+  ids:
+    device_id: {label: device, plural: devices, example_count: 400}
+    ip_address: {label: IP address, plural: IP addresses, example_count: 2000}
+
+feature_engineering:
+  # People log in a few times a day, so look at a whole day.
+  window_seconds: 86400

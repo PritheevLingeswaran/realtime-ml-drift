@@ -37,16 +37,15 @@ function timeTicks(from, to, width) {
 }
 
 /**
- * format(value): text for axis and tooltip. limit: {value, text} draws a dashed reference line.
+ * name: what the chart shows, for screen readers. format(value): text for axis and tooltip. limit: {value, text} draws a dashed reference line.
  * min and headroom shape the scale. zero: false lets the scale start above zero.
  * moments: [{t, text}] are labelled above the plot. Points with hot: true are drawn as an alarm.
  */
 export class TimeChart {
-  #host; #name; #tip; #points = []; #options; #x; #y; #hover = null; #size;
+  #host; #tip; #points = []; #options; #x; #y; #hover = null; #size;
 
-  constructor(host, name) {
+  constructor(host) {
     this.#host = host;
-    this.#name = name;
     this.#tip = Object.assign(document.createElement('div'), { className: 'tip', hidden: true });
     host.tabIndex = 0;
     host.setAttribute('role', 'img');
@@ -84,14 +83,14 @@ export class TimeChart {
   }
 
   #draw() {
-    const { format, limit, moments = [], min = 0, zero = true, empty = 'Waiting for payments' } = this.#options;
+    const { name, format, limit, moments = [], min = 0, zero = true, empty = 'Waiting for data' } = this.#options;
     const points = this.#points;
     const width = this.#host.clientWidth;
     const height = this.#host.clientHeight;
     this.#host.replaceChildren();
     if (points.length < 2) {
       this.#host.append(Object.assign(document.createElement('p'), { className: 'empty', textContent: empty }));
-      this.#host.setAttribute('aria-label', `${this.#name}: ${empty}`);
+      this.#host.setAttribute('aria-label', `${name}: ${empty}`);
       return;
     }
     const values = points.map((p) => p.v).concat(limit ? [limit.value] : []);
@@ -148,7 +147,7 @@ export class TimeChart {
     this.#host.append(root);
     this.#host.setAttribute(
       'aria-label',
-      `${this.#name}: ${format(shown.v)} at ${timeOf(shown.t)}.${limit ? ` ${limit.text}.` : ''} Use the arrow keys to look back.`,
+      `${name}: ${format(shown.v)} at ${timeOf(shown.t)}.${limit ? ` ${limit.text}.` : ''} Use the arrow keys to look back.`,
     );
 
     this.#tip.hidden = this.#hover === null;

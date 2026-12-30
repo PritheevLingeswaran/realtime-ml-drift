@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import signal
 import time
@@ -15,7 +16,7 @@ import structlog
 from src.drift.adaptation import AdaptationConfig, ThresholdController
 from src.drift.monitor import DriftConfig, DriftMonitor
 from src.drift.raw_inputs import RawInputConfig
-from src.feature_engineering.featurizer import CATEGORY_FIELDS, Featurizer, Row, with_context
+from src.feature_engineering.featurizer import Featurizer, Row
 from src.feature_engineering.window_store import EntityWindowStore, WindowConfig
 from src.feedback.store import FeedbackConfig, FeedbackStore
 from src.models.errors import ModelActionError
@@ -28,14 +29,21 @@ from src.monitoring.alerts import AlertStore
 from src.monitoring.history import History
 from src.monitoring.logger import configure_logging
 from src.schemas.alert_schema import Alert
-from src.schemas.event_schema import Event
+from src.schemas.event_schema import BaseEvent
+from src.schemas.use_case import UseCase
 from src.streaming.state_store import (
     SnapshotStore,
     build_snapshot_payload,
     restore_snapshot_payload,
 )
 from src.utils.config import load_config
-from src.utils.config_schema import check_production_safety, is_production, validate_config
+from src.utils.config_schema import (
+    NO_EXAMPLES,
+    ConfigError,
+    check_production_safety,
+    is_production,
+    validate_config,
+)
 from src.utils.ids import stable_id
 
 STOP_TIMEOUT_S = 5.0
@@ -71,6 +79,7 @@ class ServiceState:
     """Holds mutable runtime state for API and stream processor."""
 
     config: dict[str, Any]
+    use_case: UseCase
     featurizer: Featurizer
     models: ShadowModel
     feedback: FeedbackStore
@@ -97,14 +106,19 @@ class MicroBatchConfig:
 
 @dataclass
 class QueueItem:
-    event: Event | None  # None: nothing to process, only acknowledge.
+    event: BaseEvent | None  # None: nothing to process, only acknowledge.
     ingest_wall_ts: float
     on_success: Callable[[], Awaitable[None]] | None = None
     on_failure: Callable[[str], Awaitable[None]] | None = None
 
 
 def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
-    from src.streaming.sources import DriftScenario, JSONLReplaySource, SyntheticTransactionSource
+    from src.streaming.sources import (
+        DriftScenario,
+        JSONLReplaySource,
+        SyntheticEventSource,
+        SyntheticTransactionSource,
+    )
 
     scfg = config["streaming"]
     drift_cfg = scfg.get("drift", {})
@@ -115,7 +129,14 @@ def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
     )
 
     if scfg["source"] == "synthetic":
-        src = SyntheticTransactionSource(
+        use_case = UseCase.model_validate(config["events"])
+        # Payments have their own generator, because published results depend on its exact stream.
+        kind = SyntheticTransactionSource
+        if config["use_case"] != "payments":
+            if not use_case.has_examples:
+                raise ConfigError(NO_EXAMPLES)
+            kind = functools.partial(SyntheticEventSource, use_case=use_case)
+        src = kind(
             seed=int(config["app"]["seed"]),
             event_rate_per_sec=float(scfg["event_rate_per_sec"]),
             entity_cardinality=int(scfg["entity_cardinality"]),
@@ -126,7 +147,9 @@ def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
 
     if scfg["source"] == "replay":
         src = JSONLReplaySource(
-            path=str(scfg["replay_path"]), speedup=20.0 if config["app"]["env"] == "dev" else 1.0
+            path=str(scfg["replay_path"]),
+            speedup=20.0 if config["app"]["env"] == "dev" else 1.0,
+            event_model=UseCase.model_validate(config["events"]).event_model(),
         )
         return src, False
 
@@ -148,7 +171,8 @@ def _build_source(config: dict[str, Any]) -> tuple[Any, bool]:
                 # Secrets come from the environment only, never from config files.
                 username=os.environ.get("KAFKA_USERNAME"),
                 password=os.environ.get("KAFKA_PASSWORD"),
-            )
+            ),
+            event_model=UseCase.model_validate(config["events"]).event_model(),
         )
         return src, True
 
@@ -383,15 +407,22 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
     logger = structlog.get_logger()
 
     # Featurizer
+    use_case = UseCase.model_validate(cfg["events"])
     fcfg = cfg["feature_engineering"]
     store = EntityWindowStore(
         WindowConfig(
             window_seconds=int(fcfg["window_seconds"]),
             max_events_per_entity=int(fcfg["max_events_per_entity"]),
             max_entities=int(fcfg.get("max_entities", 200_000)),
+            numbers=tuple(use_case.numbers),
+            counted=tuple(use_case.counted),
         )
     )
-    featurizer = Featurizer(store=store, enabled_features=list(fcfg["features"]))
+    featurizer = Featurizer(
+        store=store,
+        enabled_features=list(fcfg["features"]),
+        categories=list(use_case.categories),
+    )
 
     # Model scorer
     mcfg = cfg["model"]
@@ -511,6 +542,7 @@ def _build_clean_state(cfg: dict[str, Any]) -> ServiceState:
     m.DROP_RATE.set(0.0)
     state = ServiceState(
         config=cfg,
+        use_case=use_case,
         featurizer=featurizer,
         models=models,
         feedback=feedback,
@@ -542,8 +574,9 @@ async def train_shadow_model(
 
     def train_fraud_model() -> Scorer:
         numeric = [*state.featurizer.enabled_features, "hour"]
-        data = state.feedback.training_data(required=[*numeric, *CATEGORY_FIELDS])
-        return train_and_test(data, numeric, state.feedback.cfg.min_frauds)
+        categorical = state.featurizer.categories
+        data = state.feedback.training_data(required=[*numeric, *categorical])
+        return train_and_test(data, numeric, categorical, state.feedback.cfg.min_frauds)
 
     models.training = True
     try:
@@ -596,7 +629,7 @@ def _severity(score: float, threshold: float) -> str:
 
 def _finalize_scored_event(
     state: ServiceState,
-    e: Event,
+    e: BaseEvent,
     row: Row,
     score: float,
     raw: float,
@@ -667,7 +700,7 @@ def _finalize_scored_event(
     reasons: list[dict[str, Any]] = []
     if is_anom:
         window_seconds = float(state.config["feature_engineering"]["window_seconds"])
-        reasons = explain(state.scorer, row, float(new_thr), window_seconds)
+        reasons = explain(state.scorer, row, float(new_thr), window_seconds, state.use_case)
         sev = _severity(score, new_thr)
         alert = Alert(
             alert_id=stable_id("alert", e.event_id, e.ts, score),
@@ -680,11 +713,7 @@ def _finalize_scored_event(
             reason=summary(reasons),
             reasons=reasons,
             drift_state=drift_state.to_dict(),
-            metadata={
-                "merchant_category": e.merchant_category,
-                "country": e.country,
-                "channel": e.channel,
-            },
+            metadata={name: getattr(e, name) for name in state.use_case.categories},
         )
         state.alerts.add(alert)
         m.ALERTS_EMITTED.labels(severity=sev).inc()
@@ -760,7 +789,7 @@ def _finalize_scored_event(
     }
 
 
-def _in_burn_in(state: ServiceState, e: Event) -> bool:
+def _in_burn_in(state: ServiceState, e: BaseEvent) -> bool:
     """True while the feature windows are still filling. Call exactly once per event.
 
     Why: window counts and sums ramp up from zero after a cold start. Fitting the model and the
@@ -789,7 +818,7 @@ def _in_burn_in(state: ServiceState, e: Event) -> bool:
     return not run.burn_in_done
 
 
-def is_from_the_future(state: ServiceState, e: Event) -> bool:
+def is_from_the_future(state: ServiceState, e: BaseEvent) -> bool:
     """True if the timestamp is too far ahead of the clock.
 
     Why: windows are evicted by event time, so one bad timestamp (for example milliseconds
@@ -804,7 +833,7 @@ def is_from_the_future(state: ServiceState, e: Event) -> bool:
 
 async def process_event(
     state: ServiceState,
-    e: Event,
+    e: BaseEvent,
     source: str = "stream",
     *,
     ingest_wall_ts: float | None = None,
@@ -831,7 +860,7 @@ async def process_event(
         _try_snapshot(state)
         return {"status": "warming_up", "event_id": e.event_id, "timings_ms": {"feature_engineering": feature_ms, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
 
-    row = with_context(feats, e)
+    row = state.featurizer.with_context(feats, e)
     with m.SCORE_LATENCY.time():
         score_t0 = time.perf_counter()
         score, raw = state.scorer.score(row)
@@ -853,7 +882,7 @@ async def process_event(
 
 async def process_events_batch(
     state: ServiceState,
-    events: list[Event],
+    events: list[BaseEvent],
     source: str = "stream",
     *,
     ingest_wall_ts: list[float] | None = None,
@@ -893,7 +922,7 @@ async def process_events_batch(
             outputs[i] = {"status": "warming_up", "event_id": events[i].event_id, "timings_ms": outputs[i]["timings_ms"] if outputs[i] else {"feature_engineering": 0.0, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
             continue
         score_indices.append(i)
-        score_rows.append(with_context(feats, events[i]))
+        score_rows.append(state.featurizer.with_context(feats, events[i]))
 
     if score_rows:
         with m.SCORE_LATENCY.time():
@@ -1025,7 +1054,7 @@ async def _stop_source(state: ServiceState, source: Any) -> None:
 async def _process_items(state: ServiceState, items: list[QueueItem]) -> None:
     """Process queued items, then acknowledge each one in order."""
     failures: dict[int, str] = {}
-    work: list[tuple[int, Event, float]] = []
+    work: list[tuple[int, BaseEvent, float]] = []
     for i, item in enumerate(items):
         if item.event is None:
             continue

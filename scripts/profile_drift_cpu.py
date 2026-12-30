@@ -12,12 +12,12 @@ from pathlib import Path
 from src.drift.monitor import DriftConfig, DriftMonitor
 
 FEATURES = [
-    "cnt_5m",
-    "amt_sum_5m",
-    "amt_mean_5m",
-    "amt_std_5m",
-    "uniq_merchant_5m",
-    "uniq_country_5m",
+    "count",
+    "amount_sum",
+    "amount_mean",
+    "amount_std",
+    "unique_merchant_id",
+    "unique_country",
     "time_since_last",
     "rate_per_min",
 ]
@@ -76,12 +76,12 @@ def _profile_once(n_events: int, evaluation_interval: int) -> dict:
         ts += 0.01
         drifted = i > int(n_events * 0.55)
         feats = {
-            "cnt_5m": rng.random() * (3.0 if drifted else 1.0),
-            "amt_sum_5m": rng.lognormvariate(3.0, 0.4) * (1.8 if drifted else 1.0),
-            "amt_mean_5m": rng.lognormvariate(2.5, 0.3) * (1.6 if drifted else 1.0),
-            "amt_std_5m": rng.random() * (2.2 if drifted else 1.0),
-            "uniq_merchant_5m": rng.randint(1, 20) * (1.4 if drifted else 1.0),
-            "uniq_country_5m": rng.randint(1, 5) * (1.2 if drifted else 1.0),
+            "count": rng.random() * (3.0 if drifted else 1.0),
+            "amount_sum": rng.lognormvariate(3.0, 0.4) * (1.8 if drifted else 1.0),
+            "amount_mean": rng.lognormvariate(2.5, 0.3) * (1.6 if drifted else 1.0),
+            "amount_std": rng.random() * (2.2 if drifted else 1.0),
+            "unique_merchant_id": rng.randint(1, 20) * (1.4 if drifted else 1.0),
+            "unique_country": rng.randint(1, 5) * (1.2 if drifted else 1.0),
             "time_since_last": rng.random() * 60,
             "rate_per_min": rng.random() * (2.0 if drifted else 1.0),
         }

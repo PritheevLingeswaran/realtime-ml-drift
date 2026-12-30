@@ -31,17 +31,17 @@
       "share_where_reasons_are_enough": 0.9992679355783309,
       "reasons_per_alert": 2.687042459736457,
       "most_important": {
-        "amt_std_5m": 1033,
-        "uniq_merchant_5m": 639,
+        "amount_std": 1033,
+        "unique_merchant_id": 639,
         "amount": 482,
-        "amt_mean_5m": 325,
-        "amt_sum_5m": 152,
-        "cnt_5m": 101
+        "amount_mean": 325,
+        "amount_sum": 152,
+        "count": 101
       },
       "examples": [
         [
           "10 different merchants in the last day, usually 2",
-          "10 earlier events in the last day, usually 2",
+          "10 earlier payments in the last day, usually 2",
           "amounts vary by 287.76 in the last day, usually 6.43"
         ],
         [
@@ -51,17 +51,17 @@
         [
           "average amount 656.15 in the last day, usually 39.25",
           "amounts vary by 332.00 in the last day, usually 6.43",
-          "1,312.31 spent before this in the last day, usually 77.36"
+          "amount adds up to 1,312.31 in the last day, usually 77.36"
         ],
         [
           "11 different merchants in the last day, usually 2",
-          "11 earlier events in the last day, usually 2",
+          "11 earlier payments in the last day, usually 2",
           "amounts vary by 277.42 in the last day, usually 6.43"
         ],
         [
           "amounts vary by 320.83 in the last day, usually 6.43",
           "11 different merchants in the last day, usually 2",
-          "11 earlier events in the last day, usually 2"
+          "11 earlier payments in the last day, usually 2"
         ]
       ]
     }
@@ -81,9 +81,9 @@
       "most_important": {
         "amount": 1889,
         "hour": 473,
-        "amt_mean_5m": 427,
-        "amt_std_5m": 88,
-        "amt_sum_5m": 6,
+        "amount_mean": 427,
+        "amount_std": 88,
+        "amount_sum": 6,
         "time_since_last": 6,
         "merchant_category": 4
       },

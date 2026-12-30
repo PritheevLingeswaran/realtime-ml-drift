@@ -1,4 +1,4 @@
-"""A model that learns from events people have marked as fraud.
+"""A model that learns from events people have marked as fraud, or whatever else is looked for.
 
 The Isolation Forest only knows what is unusual. Fraud is often not very unusual, and unusual
 events are mostly not fraud. With enough known frauds, gradient boosted trees find far more of them
@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier
 
-from src.feature_engineering.featurizer import CATEGORY_FIELDS, Row
+from src.feature_engineering.featurizer import Row
 from src.models.errors import ModelActionError
 from src.models.flat_trees import FlatTrees, Tree
 from src.models.normalization import ScoreNormalizer
@@ -80,14 +80,14 @@ class FraudScorer:
         self._columns = _category_columns(numeric, categories)
 
     @classmethod
-    def train(cls, data: TrainingData, numeric: list[str]) -> FraudScorer:
+    def train(cls, data: TrainingData, numeric: list[str], categorical: list[str]) -> FraudScorer:
         categories = {
             f: [
                 value
                 for value, n in Counter(str(r[f]) for r in data.rows).most_common(MAX_CATEGORY_VALUES)
                 if n >= MIN_CATEGORY_EVENTS
             ]
-            for f in CATEGORY_FIELDS
+            for f in categorical
         }
         x = _matrix(data.rows, numeric, _category_columns(numeric, categories))
         # Frauds are rare. Without this much regularization a few of them give huge leaf values,
@@ -116,7 +116,7 @@ class FraudScorer:
 
         normal = [r for r, fraud in zip(data.rows, data.is_fraud, strict=True) if not fraud]
         typical: Row = {n: float(np.median([float(r[n]) for r in normal])) for n in numeric}
-        for f in CATEGORY_FIELDS:
+        for f in categorical:
             typical[f] = Counter(str(r[f]) for r in normal).most_common(1)[0][0]
         return cls(numeric, categories, trees, baseline, normalizer, typical, {})
 
@@ -188,15 +188,18 @@ def _matrix(rows: list[Row], numeric: list[str], columns: dict[tuple[str, str], 
     x = np.zeros((len(rows), len(numeric) + len(columns)))
     if rows:
         x[:, : len(numeric)] = [[float(r[n]) for n in numeric] for r in rows]
+    fields = sorted({f for f, _ in columns})
     for i, r in enumerate(rows):
-        for f in CATEGORY_FIELDS:
+        for f in fields:
             column = columns.get((f, str(r[f])))
             if column is not None:  # Values that were rare or unknown in training have no input.
                 x[i, column] = 1.0
     return x
 
 
-def train_and_test(data: TrainingData, numeric: list[str], min_frauds: int) -> FraudScorer:
+def train_and_test(
+    data: TrainingData, numeric: list[str], categorical: list[str], min_frauds: int
+) -> FraudScorer:
     """Slow, and touches no shared state, so it can run in another thread."""
     frauds, normal = int(data.is_fraud.sum()), int((~data.is_fraud).sum())
     if frauds < min_frauds or normal < MIN_NORMAL_EVENTS:
@@ -204,8 +207,8 @@ def train_and_test(data: TrainingData, numeric: list[str], min_frauds: int) -> F
             f"{frauds} known frauds and {normal} other events are old enough to learn from, but "
             f"{min_frauds} and {MIN_NORMAL_EVENTS} are needed"
         )
-    test = compare_on_newest(data, numeric)
-    scorer = FraudScorer.train(data, numeric)
+    test = compare_on_newest(data, numeric, categorical)
+    scorer = FraudScorer.train(data, numeric, categorical)
     scorer.details = {
         "frauds_learned_from": frauds,
         "test_on_newest_events": test,
@@ -213,7 +216,9 @@ def train_and_test(data: TrainingData, numeric: list[str], min_frauds: int) -> F
     return scorer
 
 
-def compare_on_newest(data: TrainingData, numeric: list[str]) -> dict[str, Any] | None:
+def compare_on_newest(
+    data: TrainingData, numeric: list[str], categorical: list[str]
+) -> dict[str, Any] | None:
     """Train on older events and test on newer ones, next to the alerts that were really sent.
 
     Returns None if the frauds are too close together in time to do that. Events without a label count as normal, so both precisions are too low if fraud goes unreported.
@@ -223,7 +228,7 @@ def compare_on_newest(data: TrainingData, numeric: list[str]) -> dict[str, Any] 
     old, new = data.select(~newest), data.select(newest)
     if not new.is_fraud.any() or not old.is_fraud.any() or old.is_fraud.all():
         return None
-    scores = FraudScorer.train(old, numeric).raw_scores(new.rows)
+    scores = FraudScorer.train(old, numeric, categorical).raw_scores(new.rows)
     frauds = float(new.is_fraud.sum())
     # Same number of alerts for both, because sending more of them always finds more fraud.
     alerts = float(new.weight[new.was_flagged].sum()) or frauds

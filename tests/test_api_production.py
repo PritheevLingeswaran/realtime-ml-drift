@@ -102,13 +102,13 @@ def test_config_mistakes_are_reported_by_name(tmp_path: Path) -> None:
         tmp_path,
         drift={"min_sampels": 5},
         adaptation={"min_threshold": 0.99, "initial_threshold": 0.5},
-        feature_engineering={"features": ["cnt_5m", "typo"]},
+        feature_engineering={"features": ["count", "typo"]},
     )
     with pytest.raises(ConfigError) as ex:
         build_state(path)
     assert "drift.min_sampels" in str(ex.value)
     assert "min_threshold <= initial_threshold" in str(ex.value)
-    assert "feature_engineering.features.1" in str(ex.value)
+    assert "feature_engineering.features: typo not in use case payments" in str(ex.value)
 
 
 SERVICE_CONFIGS = ("base", "benchmark", "demo", "dev", "drift", "prod", "replay")

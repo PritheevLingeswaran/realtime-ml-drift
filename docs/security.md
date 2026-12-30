@@ -22,7 +22,7 @@
 - The rate limit sees the address of the proxy, not of the caller. Limit callers at the proxy.
 - Network rules for `/metrics`, Prometheus and Grafana.
 - Disk encryption. Snapshots and `alerts.jsonl` contain entity ids, amounts and merchants. The feedback
-  file contains event ids, amounts, categories and countries, for up to `feedback.max_events` events.
+  file contains event ids, numbers and categories, for up to `feedback.max_events` events.
   Set that number to match how long you may keep such data. Known frauds are kept forever.
 - A secret manager and key rotation. Changing a key needs a restart.
 - One shared key per role gives no per-user permissions. `x-admin-actor` is written to the audit log

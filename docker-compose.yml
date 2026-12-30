@@ -4,6 +4,9 @@ services:
     build: .
     # The image defaults to configs/prod.yaml, and --config wins over CONFIG_PATH.
     command: ["python", "scripts/run_api.py", "--config", "${RTML_CONFIG:-configs/demo.yaml}"]
+    environment:
+      # payments, logins or machines, see docs/use_cases.md
+      USE_CASE: ${USE_CASE:-payments}
     ports:
       - "127.0.0.1:8000:8000"
 

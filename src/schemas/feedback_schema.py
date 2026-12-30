@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from src.schemas.event_schema import Identifier
 
 
 class EventLabel(BaseModel):
     event_id: Identifier
-    is_fraud: bool
+    # Was it what we look for? The name comes from payments; is_problem reads better elsewhere.
+    is_fraud: bool = Field(validation_alias=AliasChoices("is_problem", "is_fraud"))
 
 
 class FeedbackRequest(BaseModel):

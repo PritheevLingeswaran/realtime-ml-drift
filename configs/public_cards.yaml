@@ -3,7 +3,7 @@ app:
   env: evaluation
 
 feature_engineering:
-  # Chosen on January to September 2019. The *_5m features cover this window.
+  # Chosen on January to September 2019.
   window_seconds: 86400
 
 drift:

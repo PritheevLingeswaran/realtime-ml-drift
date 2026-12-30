@@ -1,5 +1,4 @@
-from __future__ import annotations
-
+# No "from __future__ import annotations" here: FastAPI could not find the event class made below.
 import asyncio
 import contextlib
 import hmac
@@ -21,7 +20,7 @@ from src.api.middleware import RateLimiter, RequestLimitsMiddleware
 from src.feedback.store import FeedbackStoreError
 from src.models.errors import ModelActionError
 from src.monitoring import metrics as m
-from src.schemas.event_schema import Event
+from src.schemas.event_schema import BaseEvent
 from src.schemas.feedback_schema import FeedbackRequest
 from src.streaming.runner import (
     ServiceState,
@@ -111,7 +110,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
             return
         raise HTTPException(status_code=401, detail="unauthorized")
 
-    async def handle_event(e: Event) -> dict:
+    # The fields of an event depend on the use case.
+    Event = state.use_case.event_model()  # noqa: N806
+
+    async def handle_event(e: BaseEvent) -> dict:
         if is_from_the_future(state, e):
             raise HTTPException(status_code=422, detail="ts_is_in_the_future_use_unix_seconds")
         return await process_event(state, e, source="api", ingest_wall_ts=time.time())
@@ -158,6 +160,17 @@ def create_app(config_path: str | None = None) -> FastAPI:
     async def history() -> list[dict]:
         """Key figures of the last half hour, one sample every two seconds with traffic."""
         return state.history.samples()
+
+    @app.get("/use_case", dependencies=[Depends(client_key)])
+    async def use_case() -> dict:
+        """What the events are about: their fields, and what to call things."""
+        hidden = {"example", "examples", "example_count"}
+        described = state.use_case.model_dump()
+        for part in ("numbers", "categories", "ids"):
+            for field in described[part].values():
+                for name in hidden & set(field):
+                    del field[name]
+        return {"name": str(state.config["use_case"]), **described}
 
     @app.post("/score", dependencies=[Depends(client_key)])
     async def score(e: Event) -> dict:

@@ -3,7 +3,7 @@
 // A plain web server (such as the public preview) has these files but no service. It answers 404 on
 // /health, and only then the recording is used. A service that is down never turns into a recording.
 
-const RECORDING = 'demo/recording.json';
+export const RECORDINGS = ['payments', 'logins', 'machines'];
 
 export class KeyNeeded extends Error {}
 export class Refused extends Error {}
@@ -41,6 +41,7 @@ export class LiveSource {
     sessionStorage.removeItem('rtmlAdminKey');
   }
 
+  useCase = () => request('use_case', { key: this.clientKey });
   state = () => request('state', { key: this.clientKey });
   history = () => request('history', { key: this.clientKey });
   alerts = () => request('alerts?limit=200', { key: this.clientKey });
@@ -65,6 +66,7 @@ export class RecordedSource {
     this.frames = recording.frames;
     this.step = recording.seconds_per_frame;
     this.about = recording.about;
+    this.described = recording.use_case;
     this.opened = Date.now() / 1000;
   }
 
@@ -77,6 +79,8 @@ export class RecordedSource {
   #lead() {
     return Math.min(20, this.frames.length - 1);
   }
+
+  useCase = async () => this.described;
 
   async state() {
     return this.frames[this.#now()].state;
@@ -101,7 +105,11 @@ export class RecordedSource {
 export async function connect() {
   const health = await fetch('health');
   if (health.status !== 404) return new LiveSource();
-  const recording = await fetch(RECORDING);
+  return openRecording(RECORDINGS[0]);
+}
+
+export async function openRecording(name) {
+  const recording = await fetch(`demo/${name}.json`);
   if (!recording.ok) throw new Error('neither a service nor a recording was found');
   return new RecordedSource(await recording.json());
 }

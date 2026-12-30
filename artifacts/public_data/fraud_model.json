@@ -31,37 +31,37 @@
       "share_where_reasons_are_enough": 1.0,
       "reasons_per_alert": 2.6696666666666666,
       "most_important": {
-        "amt_std_5m": 1201,
+        "amount_std": 1201,
         "amount": 665,
-        "uniq_merchant_5m": 532,
-        "amt_mean_5m": 343,
-        "amt_sum_5m": 179,
-        "cnt_5m": 75,
+        "unique_merchant_id": 532,
+        "amount_mean": 343,
+        "amount_sum": 179,
+        "count": 75,
         "rate_per_min": 5
       },
       "examples": [
         [
-          "2,559.44 spent before this in the last day, usually 77.36",
+          "amount adds up to 2,559.44 in the last day, usually 77.36",
           "amount 929.00, usually about 52.11"
         ],
         [
           "amounts vary by 734.33 in the last day, usually 6.43",
-          "3,979.90 spent before this in the last day, usually 77.36"
+          "amount adds up to 3,979.90 in the last day, usually 77.36"
         ],
         [
-          "2.4 events per minute in the last day, usually 0.00204",
+          "2.4 payments per minute in the last day, usually 0.00204",
           "amount 940.02, usually about 52.11",
           "average amount 974.37 in the last day, usually 39.25"
         ],
         [
-          "4,145.10 spent before this in the last day, usually 77.36",
+          "amount adds up to 4,145.10 in the last day, usually 77.36",
           "average amount 829.02 in the last day, usually 39.25",
           "amounts vary by 273.36 in the last day, usually 6.43"
         ],
         [
           "15 different merchants in the last day, usually 2",
-          "15 earlier events in the last day, usually 2",
-          "1,574.78 spent before this in the last day, usually 77.36"
+          "15 earlier payments in the last day, usually 2",
+          "amount adds up to 1,574.78 in the last day, usually 77.36"
         ]
       ]
     }
@@ -80,11 +80,11 @@
       "reasons_per_alert": 2.1283333333333334,
       "most_important": {
         "amount": 1986,
-        "amt_mean_5m": 478,
+        "amount_mean": 478,
         "hour": 275,
-        "amt_std_5m": 241,
+        "amount_std": 241,
         "merchant_category": 18,
-        "amt_sum_5m": 1,
+        "amount_sum": 1,
         "time_since_last": 1
       },
       "examples": [
@@ -98,7 +98,7 @@
         [
           "amount 1,406.32 is 41 times this account's average of 34.47",
           "time is between 23:00 and 00:00 UTC",
-          "9 seconds after the previous event, usually 5 hours"
+          "9 seconds after the previous payment, usually 5 hours"
         ],
         [
           "average amount 599.64 in the last day, usually 50.15",
