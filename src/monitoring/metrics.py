@@ -76,6 +76,12 @@ DRIFT_LATENCY = Histogram(
 CURRENT_THRESHOLD = Gauge("current_threshold", "Current anomaly threshold")
 DRIFT_ACTIVE = Gauge("drift_active", "1 if drift suspected, else 0")
 ANOMALY_RATE = Gauge("anomaly_rate_recent", "Recent anomaly rate (windowed)")
+DRIFT_SCORE = Gauge("drift_score", "Fused drift score at the last evaluation")
+DRIFT_SCORE_THRESHOLD = Gauge("drift_score_threshold", "Drift score needed to raise a drift alert")
+FEATURE_DRIFT_VALUE = Gauge(
+    "feature_drift_value", "Per-feature drift statistic at the last evaluation", ["feature", "detector"]
+)
+ADWIN_DETECTIONS_TOTAL = Counter("adwin_detections_total", "Times ADWIN flagged a change in the score stream")
 
 # Drift quality counters/gauges (optional ground truth via event.drift_tag).
 DRIFT_ALERT_TOTAL = Counter("drift_alert_total", "Total scored events evaluated for drift")

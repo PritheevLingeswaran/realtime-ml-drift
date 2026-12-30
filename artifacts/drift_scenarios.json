@@ -1,0 +1,72 @@
+{
+  "config": "configs/demo.yaml",
+  "stable": 20000,
+  "drift": 6000,
+  "recovery": 10000,
+  "results": {
+    "none": {
+      "streams": 5,
+      "evaluation_points": 660,
+      "tp": 0,
+      "fn": 0,
+      "fp": 0,
+      "tn": 660,
+      "precision": null,
+      "recall": null,
+      "f1": null,
+      "false_positive_rate": 0.0,
+      "streams_detected": null,
+      "median_delay_events": null,
+      "drift_time_flagged": null,
+      "threshold_updates_after_detection": 0
+    },
+    "mean_shift_amount": {
+      "streams": 5,
+      "evaluation_points": 485,
+      "tp": 63,
+      "fn": 87,
+      "fp": 0,
+      "tn": 335,
+      "precision": 1.0,
+      "recall": 0.42,
+      "f1": 0.5915492957746479,
+      "false_positive_rate": 0.0,
+      "streams_detected": 5,
+      "median_delay_events": 3500,
+      "drift_time_flagged": 0.4035,
+      "threshold_updates_after_detection": 0
+    },
+    "bursty_entities": {
+      "streams": 5,
+      "evaluation_points": 485,
+      "tp": 0,
+      "fn": 150,
+      "fp": 0,
+      "tn": 335,
+      "precision": null,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positive_rate": 0.0,
+      "streams_detected": 0,
+      "median_delay_events": null,
+      "drift_time_flagged": 0.0,
+      "threshold_updates_after_detection": 0
+    },
+    "new_category": {
+      "streams": 5,
+      "evaluation_points": 485,
+      "tp": 0,
+      "fn": 150,
+      "fp": 0,
+      "tn": 335,
+      "precision": null,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positive_rate": 0.0,
+      "streams_detected": 0,
+      "median_delay_events": null,
+      "drift_time_flagged": 0.0,
+      "threshold_updates_after_detection": 0
+    }
+  }
+}

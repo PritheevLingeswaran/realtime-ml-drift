@@ -3,16 +3,43 @@ version: "3.9"
 services:
   api:
     build: .
+    # The image defaults to configs/prod.yaml, and --config wins over CONFIG_PATH.
+    command: ["python", "scripts/run_api.py", "--config", "${RTML_CONFIG:-configs/demo.yaml}"]
     environment:
-      - CONFIG_PATH=configs/dev.yaml
+      - PYTHONPATH=/app
     ports:
       - "8000:8000"
     volumes:
       - .:/app
 
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - api
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    environment:
+      # Local demo only: anyone who can reach this port can view dashboards without logging in.
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/drift.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - prometheus
+
   # Optional: Kafka API compatible broker (Redpanda).
   # Not required for core functionality; included to mirror real deployments.
   redpanda:
+    profiles: ["kafka"]
     image: redpandadata/redpanda:v24.2.8
     command:
       - redpanda

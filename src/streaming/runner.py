@@ -47,6 +47,7 @@ class RuntimeState:
     overload_alert_emitted: bool = False
     duplicate_events_total: int = 0
     processed_events_total: int = 0
+    first_event_ts: float | None = None
 
 
 @dataclass
@@ -483,6 +484,14 @@ def _finalize_scored_event(
     m.CURRENT_THRESHOLD.set(float(new_thr))
     m.ANOMALY_RATE.set(float(state.threshold.anomaly_rate()))
     m.DRIFT_ACTIVE.set(1.0 if drift_state.drift_active else 0.0)
+    if drift_state.adwin_detected:
+        m.ADWIN_DETECTIONS_TOTAL.inc()
+    if drift_state.drift_evaluated:
+        m.DRIFT_SCORE.set(drift_state.drift_score)
+        m.DRIFT_SCORE_THRESHOLD.set(drift_state.drift_threshold)
+        for feature, stats in drift_state.feature_stats.items():
+            for s in stats:
+                m.FEATURE_DRIFT_VALUE.labels(feature=feature, detector=s.kind).set(s.value)
 
     _apply_processing_lag(state, e.ts, ingest_wall_ts)
 
@@ -567,6 +576,18 @@ def _finalize_scored_event(
     }
 
 
+def _in_burn_in(state: ServiceState, e: Event) -> bool:
+    """True until the feature windows have had time to fill.
+
+    Why: window counts and sums ramp up from zero on a cold start. Fitting the model and the
+    drift reference on that ramp makes normal traffic look like drift later.
+    """
+    if state.runtime.first_event_ts is None:
+        state.runtime.first_event_ts = float(e.ts)
+    burn_in_s = float(state.config["feature_engineering"].get("burn_in_seconds", 0.0))
+    return (float(e.ts) - state.runtime.first_event_ts) < burn_in_s
+
+
 async def process_event(
     state: ServiceState,
     e: Event,
@@ -588,7 +609,8 @@ async def process_event(
         _mark_seen(state, e.event_id)
 
     if not state.scorer.ready:
-        state.scorer.warmup_update(feats)
+        if not _in_burn_in(state, e):
+            state.scorer.warmup_update(feats)
         state.runtime.processed_events_total += 1
         _try_snapshot(state)
         return {"status": "warming_up", "event_id": e.event_id, "timings_ms": {"feature_engineering": feature_ms, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
@@ -645,7 +667,8 @@ async def process_events_batch(
         if feats is None:
             continue
         if not state.scorer.ready:
-            state.scorer.warmup_update(feats)
+            if not _in_burn_in(state, events[i]):
+                state.scorer.warmup_update(feats)
             state.runtime.processed_events_total += 1
             outputs[i] = {"status": "warming_up", "event_id": events[i].event_id, "timings_ms": outputs[i]["timings_ms"] if outputs[i] else {"feature_engineering": 0.0, "scoring": 0.0, "drift_adwin": 0.0, "drift_ks_psi": 0.0, "adaptation": 0.0, "snapshotting": 0.0, "logging_metrics": 0.0}}
             continue
