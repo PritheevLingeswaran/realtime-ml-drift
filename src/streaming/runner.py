@@ -25,6 +25,7 @@ from src.models.scorer import ModelScorer
 from src.models.shadow import Scorer, ShadowConfig, ShadowModel
 from src.monitoring import metrics as m
 from src.monitoring.alerts import AlertStore
+from src.monitoring.history import History
 from src.monitoring.logger import configure_logging
 from src.schemas.alert_schema import Alert
 from src.schemas.event_schema import Event
@@ -79,6 +80,7 @@ class ServiceState:
     logger: structlog.BoundLogger
     runtime: RuntimeState
     snapshot_store: SnapshotStore | None = None
+    history: History = field(default_factory=History)
 
     @property
     def scorer(self) -> Scorer:
@@ -565,6 +567,25 @@ def promote_shadow_model(state: ServiceState) -> None:
     m.CURRENT_THRESHOLD.set(float(state.threshold.threshold))
 
 
+def _record_history(state: ServiceState) -> None:
+    now = time.time()
+    if not state.history.is_due(now):
+        return
+    drift = state.drift.state
+    lag = state.runtime.lag_samples_seconds
+    state.history.add(
+        now,
+        processed_events_total=state.runtime.processed_events_total,
+        model_version=state.models.live_version,
+        model_kind=state.scorer.kind,
+        anomaly_rate=state.threshold.anomaly_rate(),
+        threshold=float(state.threshold.threshold),
+        drift_active=bool(drift.drift_active),
+        drift_score=float(drift.drift_score),
+        processing_lag_p95_seconds=float(np.percentile(np.asarray(lag), 95)) if lag else 0.0,
+    )
+
+
 def _severity(score: float, threshold: float) -> str:
     if score >= min(0.99, threshold + 0.10):
         return "high"
@@ -700,6 +721,7 @@ def _finalize_scored_event(
     timings_ms["logging_metrics"] += (time.perf_counter() - metrics_t0) * 1000.0
 
     state.runtime.processed_events_total += 1
+    _record_history(state)
     snapshot_t0 = time.perf_counter()
     _try_snapshot(state)
     timings_ms["snapshotting"] = (time.perf_counter() - snapshot_t0) * 1000.0
@@ -1090,6 +1112,11 @@ def state_view(state: ServiceState) -> dict[str, Any]:
         "burn_in_done": bool(state.runtime.burn_in_done),
         "stream_status": state.runtime.stream_status,
         "tracked_entities": len(state.featurizer.store),
+        "processed_events_total": int(state.runtime.processed_events_total),
+        "features": len(state.featurizer.enabled_features),
+        "frauds_needed_to_train": int(state.feedback.cfg.min_frauds),
+        "target_anomaly_rate": float(state.threshold.cfg.target_anomaly_rate),
+        "drift_score_threshold": float(state.drift.state.drift_threshold),
         "threshold": float(state.threshold.threshold),
         "adaptation_frozen": bool(state.threshold.is_frozen),
         "adaptation_freeze_reason": state.threshold.stats().get("freeze_reason", ""),
