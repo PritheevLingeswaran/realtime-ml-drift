@@ -29,6 +29,7 @@ from src.streaming.runner import (
     process_event,
     promote_shadow_model,
     run_stream_forever,
+    save_feedback,
     save_final_snapshot,
     state_view,
     train_shadow_model,
@@ -312,23 +313,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
         _require_admin_key(state, x_api_key)
         actor = x_admin_actor or "unknown"
         labels = {label.event_id: label.is_fraud for label in body.labels}
-        state.feedback.flush()
-        found, unknown = await asyncio.to_thread(state.feedback.label, labels, actor)
-        for label in found:
-            if label["is_new"]:
-                m.FEEDBACK_TOTAL.labels(
-                    is_fraud=str(label["is_fraud"]).lower(),
-                    was_flagged=str(label["was_flagged"]).lower(),
-                ).inc()
-        state.logger.info(
-            "admin_action",
-            audit_type="admin",
-            action="feedback",
-            actor=actor,
-            saved=len(found),
-            frauds=sum(label["is_fraud"] for label in found),
-            unknown=len(unknown),
-        )
+        found, unknown = await save_feedback(state, labels, actor)
         if not found:
             raise HTTPException(status_code=404, detail="unknown_event_ids")
         return {"status": "ok", "actor": actor, "saved": len(found), "unknown_event_ids": unknown}
