@@ -43,8 +43,11 @@ The same 300 seconds apply again after a gap in traffic of more than 150 seconds
 such gaps every day needs a longer `window_seconds`, or `max_gap_seconds` set to suit it.
 
 **The first traffic becomes the definition of normal.** If it is unusual, call
-`POST /admin/refresh_reference` later. The model itself is not refitted: to do that, stop the
-service, delete the snapshot and start again.
+`POST /admin/refresh_reference` later. That does not touch the model. To replace it, see
+[Replacing the model](drift_strategy.md#replacing-the-model).
+
+**Set `drift.raw_inputs.cycle: day` for traffic from people.** Without it, the difference between day
+and night is reported as drift. Drift detection then needs a full day to learn.
 
 **There are no Kubernetes manifests.** They could not be tested here. If you write some: one
 replica, `Recreate` strategy, a volume at `/app/data/processed`, `/health/live` as liveness probe,

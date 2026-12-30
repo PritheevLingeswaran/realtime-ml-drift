@@ -55,7 +55,8 @@ The ML pipeline is designed for streaming operation rather than batch retraining
 - `Model training`
   - Train the primary anomaly scorer with `IsolationForest`.
   - Keep a `ZScore` baseline available as a deterministic, online-friendly fallback.
-  - Treat the scoring model as stable in production and avoid automatic retraining.
+  - Never retrain automatically. `/admin/model` trains a second model that only scores along, compares
+    the two, and switches when someone approves.
 - `Inference pipeline`
   - Ingest event
   - Update entity window
@@ -80,48 +81,51 @@ The repository evaluates both model quality and production performance.
 - `Latency`: API and pipeline response time at p50, p95, and p99
 - `Throughput`: sustained requests or events processed per second
 
-Alert-quality results from an earlier benchmark run, before the changes listed under "Unreleased" in
-[`CHANGELOG.md`](CHANGELOG.md). Current drift detection results are in [`docs/demo.md`](docs/demo.md).
-
-| Metric | Adaptive live run | Fixed baseline |
-| --- | ---: | ---: |
-| Precision | 0.571 | 0.500 |
-| Recall | 0.129 | 0.258 |
-| F1 | 0.211 | 0.340 |
-| False alert rate | 0.429 | 0.500 |
-| False alert reduction | 62.5% | 0.0% |
-
-Notes:
-
-- The adaptive configuration improved precision and reduced false alerts, but it traded off recall.
-- `MRR` is intentionally omitted from the results table because it does not apply to this problem formulation.
-- Performance metrics are reported separately below because they come from different benchmark artifacts.
+All numbers below were measured on the current code.
 
 ## Results
 
-These figures and the latencies below also come from the earlier benchmark runs.
+**On data made by others.** One million simulated card payments with fraud labels. Settings were
+chosen on the first nine months, results are for the following five:
 
-The system demonstrates that guarded threshold adaptation can reduce noisy alerting while preserving production-grade performance characteristics.
+| At 1.2 to 1.3% of payments flagged | This service | Flagging the largest amounts |
+| --- | ---: | ---: |
+| Precision | 24 to 25% | 22% |
+| Recall | 55 to 58% | 51% |
+| Defrauded cards reached | 207 to 211 of 228 | 222 of 228 |
 
-- Offline benchmark results in [`docs/benchmark_report.md`](docs/benchmark_report.md) show a `42.28%` false-positive reduction between baseline and tuned configurations.
-- The tuned benchmark pass maintained nearly identical throughput, with a performance gate result of `PASS`.
-- Live-run evaluation in `artifacts/live_run_summary.json` reported `62.5%` false-alert reduction versus a fixed-threshold baseline.
-- A 6-hour soak configuration reported `100%` availability during the recorded run window, `0` crashes, and `0` dropped events under backpressure mode.
+The service is only slightly better than a simple rule, and reaches fewer cards. Comparing each hour
+with the same hour in the past cut drift alarms from 187 to 5, all in the Christmas season.
+[`docs/evaluation_public_data.md`](docs/evaluation_public_data.md) has the details, tests on real
+payments and orders, and what this does not show.
+
+**On our own synthetic drift**, 20 streams per type that were not used for choosing settings:
+
+| Drift | Detected | Recall | Median delay | False alarms |
+| --- | ---: | ---: | ---: | ---: |
+| Amounts double | 20 of 20 | 0.94 | 500 events | 0 |
+| 3% of amounts spike 12x | 20 of 20 | 0.85 | 900 events | 0 |
+| New categories, 19% of traffic | 20 of 20 | 0.94 | 500 events | 0 |
+
+Synthetic drift is easier to see than real drift. More in [`docs/demo.md`](docs/demo.md).
 
 ## Latency Benchmarks
 
-The repository includes both API benchmarking and stream-processing benchmarks.
+Measured in a small cloud container (Intel Xeon 2.3 GHz, one core for the service). The clients of the
+API test run on the same machine, so a real network adds to these times.
 
-- `Response time`
-  - Live API run: p50 `6.37 ms`, p95 `8.05 ms`, p99 `8.96 ms`
-  - Benchmark API run: p50 `22.00 ms`, p95 `33.79 ms`, p99 `96.39 ms`
-- `Throughput`
-  - Live API evaluation summary: `779.12 RPS`
-  - Benchmark API summary: `746.85 RPS`
-  - Soak test stream processing: `851.79 events/sec`
-- `Concurrent requests`
-  - Benchmark harness supports concurrent load generation and includes a `--concurrency` flag
-  - Example production-style benchmark in the repo uses concurrency-driven API testing over sustained windows
+| What | Result | Command |
+| --- | --- | --- |
+| API, 1 client | p50 `0.7 ms`, p95 `0.8 ms`, p99 `0.9 ms`, `1370` requests/s | `scripts/load_test_api.py` |
+| API, 3 clients | p50 `1.1 ms`, p95 `2.3 ms`, p99 `7 ms`, `1720` requests/s | `scripts/load_test_api.py` |
+| Stream, one event at a time | `5200` events/s, no drops or crashes in 30 seconds | `scripts/soak_test.py --smoke_mode --smoke_seconds 30` |
+
+Before the trees were evaluated together (`src/models/small_batch_forest.py`), the same API test gave
+p50 `2.4 ms` and `410` requests/s. The scores are identical.
+
+Older, longer runs on another machine are in [`docs/benchmark_report.md`](docs/benchmark_report.md),
+[`docs/soak_report.md`](docs/soak_report.md) (6 hours) and `artifacts/live_run_summary.json`. They were
+measured before the changes under "Unreleased" in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Example Output
 
@@ -238,7 +242,7 @@ Note:
 
 The system is realistic about failure modes and includes guardrails, but it is not immune to production issues.
 
-- `False drift alarms`: temporary traffic shifts, campaigns, or seasonality can trigger alerts even when the underlying system is healthy
+- `False drift alarms`: campaigns and holidays trigger alerts even when the system is healthy. Daily patterns do too, unless `drift.raw_inputs.cycle` is set
 - `Silent drift`: slow-moving distribution changes may degrade model quality before thresholds are crossed
 - `Adaptation hides incidents`: automatic threshold movement can suppress true anomalies if guardrails are too weak
 - `State blow-up`: sudden growth in entity cardinality can pressure memory if window and eviction settings are misconfigured
@@ -248,7 +252,7 @@ The system is realistic about failure modes and includes guardrails, but it is n
 
 - Add dashboard screenshots and a short demo video
 - Expand live evaluation with longer soak tests and multi-node deployment scenarios
-- Improve recall without losing the precision gains from adaptive thresholding
+- Test on real fraud with card ids (IEEE-CIS), and compare with a model trained on fraud labels
 - Add richer drift labeling and incident review workflows
 - Support automated experiment tracking for benchmark and threshold-sweep runs
 - Add tested Kubernetes manifests

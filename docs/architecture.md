@@ -32,7 +32,7 @@ flowchart LR
 - **Durable restart:** the snapshot is restored on startup. The model is refitted from its saved training rows with the same seed, which gives identical scores. A snapshot that does not fit the config is set aside.
 - **Self-healing stream:** a failed source is restarted with growing waits, and readiness shows it.
 - **Dead letter topic:** a record that cannot be processed is set aside, so it never blocks its partition.
-- **No blind retraining:** retraining is an explicit decision, not automated.
+- **No blind retraining:** a second model can be trained and scores along unused. Someone compares the two and decides.
 - **Guarded adaptation:** threshold tuning pauses during drift and respects cooldown/step limits.
 - **Circuit breaker:** high processing lag freezes adaptation and emits critical operational alert.
 - **Observability-first:** JSON logs and Prometheus metrics are first-class output.

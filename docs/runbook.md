@@ -49,6 +49,7 @@ event ids are remembered, so sending them again unchanged returns `duplicate`.
   - `POST /admin/freeze_adaptation`
   - `POST /admin/unfreeze_adaptation`
   - `POST /admin/refresh_reference`
+  - `GET /admin/model`, `POST /admin/model/train`, `/promote` and `/discard`, see [Replacing the model](drift_strategy.md#replacing-the-model)
 - Protection:
   - `x-api-key` must match `RTML_ADMIN_API_KEY`, or `security.admin_api_key` if that is not set
   - send `x-admin-actor`

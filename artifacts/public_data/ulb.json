@@ -1,0 +1,84 @@
+{
+  "dataset": "ulb",
+  "part": "all",
+  "config": "configs/public_ulb.yaml",
+  "events": 284807,
+  "events_scored": 282892,
+  "days_scored": 2.0,
+  "drift": {
+    "alarms": 6,
+    "alarms_per_day": 3.025951738871572,
+    "share_of_checks_active": 0.039886039886039885,
+    "reasons": {
+      "amount:ks": 56
+    },
+    "first_alarms": [
+      "2013-09-01 22:55: amount:ks",
+      "2013-09-02 01:06: amount:ks",
+      "2013-09-02 03:20: amount:ks",
+      "2013-09-02 16:43: amount:ks",
+      "2013-09-02 19:30: amount:ks"
+    ]
+  },
+  "small_drift_warnings": {
+    "count": 1,
+    "share_of_checks_active": 0.03276353276353276
+  },
+  "anomaly_alert_rate": 0.010428007861657452,
+  "injected_changes": {
+    "drift": {
+      "all amounts +30%": {
+        "noticed": 6,
+        "trials": 11,
+        "median_delay_events": 1200.0
+      },
+      "all amounts +10%": {
+        "noticed": 3,
+        "trials": 11,
+        "median_delay_events": 1000.0
+      },
+      "3% of amounts 12x": {
+        "noticed": 2,
+        "trials": 11,
+        "median_delay_events": 1400.0
+      },
+      "new category, 15% of events": {
+        "noticed": 11,
+        "trials": 11,
+        "median_delay_events": 400.0
+      },
+      "new category, 1% of events": {
+        "noticed": 2,
+        "trials": 11,
+        "median_delay_events": 1300.0
+      }
+    },
+    "small_drift": {
+      "all amounts +30%": {
+        "noticed": 9,
+        "trials": 11,
+        "median_delay_events": 4800.0
+      },
+      "all amounts +10%": {
+        "noticed": 3,
+        "trials": 11,
+        "median_delay_events": 4000.0
+      },
+      "3% of amounts 12x": {
+        "noticed": 3,
+        "trials": 11,
+        "median_delay_events": 6000.0
+      },
+      "new category, 15% of events": {
+        "noticed": 11,
+        "trials": 11,
+        "median_delay_events": 800.0
+      },
+      "new category, 1% of events": {
+        "noticed": 4,
+        "trials": 11,
+        "median_delay_events": 4800.0
+      }
+    }
+  }
+}

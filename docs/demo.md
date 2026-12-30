@@ -35,10 +35,13 @@ Settings were chosen on seeds 1 to 5. These results are for seeds 101 to 120, sa
 | 3% of amounts spike 12x | 0 of 20 | 20 of 20 | 0.00 | 0.85 | never | 900 events |
 | New categories (19% of traffic) | 0 of 20 | 20 of 20 | 0.00 | 0.94 | never | 500 events |
 
-There were no false alarms before or after. Smaller changes are harder: a 10% rise in amounts was
-caught in 12 of 20 streams, spikes in 1% of amounts in 2 of 20, and a new category with 1% of
-traffic in none. All traffic here is synthetic and steady. Real traffic has daily and weekly
-patterns that a fixed reference would flag, so expect to tune this before production use.
+There were no false alarms before or after. Smaller changes are left to the `small_drift` warning,
+which looks at 5000 events instead of 1000. It noticed a 10% rise in amounts in 20 of 20 streams
+(without it: 13) and a new category with 1% of traffic in 20 of 20 (without it: none), typically
+after 3400 to 3700 events and without false warnings.
+
+All traffic here is synthetic and steady. For data with daily patterns, see
+[`evaluation_public_data.md`](evaluation_public_data.md).
 
 ## Manual steps
 

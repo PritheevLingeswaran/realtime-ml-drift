@@ -1,0 +1,28 @@
+{
+  "dataset": "ulb",
+  "part": "all",
+  "config": "configs/public_ulb.yaml with cycle: none",
+  "events": 284807,
+  "events_scored": 282892,
+  "days_scored": 2.0,
+  "drift": {
+    "alarms": 12,
+    "alarms_per_day": 6.051903477743144,
+    "share_of_checks_active": 0.967948717948718,
+    "reasons": {
+      "amount:ks": 1359
+    },
+    "first_alarms": [
+      "2013-08-31 23:02: amount:ks",
+      "2013-09-01 19:47: amount:ks",
+      "2013-09-01 20:03: amount:ks",
+      "2013-09-01 20:12: amount:ks",
+      "2013-09-01 21:32: amount:ks"
+    ]
+  },
+  "small_drift_warnings": {
+    "count": 15,
+    "share_of_checks_active": 0.7877492877492878
+  },
+  "anomaly_alert_rate": 0.020675734909435403
+}

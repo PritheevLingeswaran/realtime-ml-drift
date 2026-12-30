@@ -18,6 +18,18 @@
   alert rules, an image smoke test and a vulnerability check in CI.
 - Update FastAPI and Uvicorn, and remove orjson, which has known vulnerabilities without a fix.
 
+### Tests on outside data
+- Add `scripts/evaluate_public_data.py` and [its results](docs/evaluation_public_data.md).
+- New feature `amount`. The model used to see only earlier payments, so an unusual amount raised the
+  score of the next payment instead of its own.
+- `drift.raw_inputs.cycle` compares traffic with the same hours of the reference.
+- `drift.small_drift` warns about smaller changes, with the alert `SmallDriftDetected`.
+
+### Model updates and speed
+- `/admin/model`: train a shadow model, compare it, promote it, and go back.
+- Single events are scored about 15 times faster, with identical scores.
+- Add `scripts/load_test_api.py`. The README shows current measurements.
+
 ### Behaviour changes
 - `time_since_last` was always 0. It now measures the gap to the previous event.
 - Amount statistics are exact. Rounding errors used to leak into the scores.

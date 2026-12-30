@@ -1,0 +1,103 @@
+{
+  "dataset": "cards",
+  "part": "test",
+  "config": "configs/public_cards.yaml",
+  "events": 407051,
+  "events_scored": 402463,
+  "days_scored": 159.7,
+  "drift": {
+    "alarms": 5,
+    "alarms_per_day": 0.03131452731663351,
+    "share_of_checks_active": 0.1853146853146853,
+    "reasons": {
+      "window_features": 371
+    },
+    "first_alarms": [
+      "2012-11-30 20:50: window_features",
+      "2012-12-07 18:24: window_features",
+      "2012-12-14 21:16: window_features",
+      "2012-12-22 00:06: window_features",
+      "2012-12-28 23:02: window_features"
+    ]
+  },
+  "small_drift_warnings": {
+    "count": 0,
+    "share_of_checks_active": 0.0
+  },
+  "anomaly_alert_rate": 0.012512951501131781,
+  "fraud_rate": 0.005481249208001729,
+  "service": {
+    "alerts": 5036,
+    "alert_rate": 0.012512951501131781,
+    "precision": 0.2420571882446386,
+    "recall": 0.5525838621940163,
+    "cards_with_fraud": 228,
+    "cards_caught": 207,
+    "average_precision": 0.18944127869869135
+  },
+  "largest_amounts_rule": {
+    "alerts": 5036,
+    "alert_rate": 0.012512951501131781,
+    "precision": 0.22180301826846704,
+    "recall": 0.5063463281958296,
+    "cards_with_fraud": 228,
+    "cards_caught": 222,
+    "average_precision": 0.186895303217317
+  },
+  "injected_changes": {
+    "drift": {
+      "all amounts +30%": {
+        "noticed": 12,
+        "trials": 12,
+        "median_delay_events": 1000.0
+      },
+      "all amounts +10%": {
+        "noticed": 0,
+        "trials": 12,
+        "median_delay_events": null
+      },
+      "3% of amounts 12x": {
+        "noticed": 9,
+        "trials": 12,
+        "median_delay_events": 1800.0
+      },
+      "new category, 15% of events": {
+        "noticed": 12,
+        "trials": 12,
+        "median_delay_events": 400.0
+      },
+      "new category, 1% of events": {
+        "noticed": 0,
+        "trials": 12,
+        "median_delay_events": null
+      }
+    },
+    "small_drift": {
+      "all amounts +30%": {
+        "noticed": 12,
+        "trials": 12,
+        "median_delay_events": 2200.0
+      },
+      "all amounts +10%": {
+        "noticed": 12,
+        "trials": 12,
+        "median_delay_events": 4700.0
+      },
+      "3% of amounts 12x": {
+        "noticed": 12,
+        "trials": 12,
+        "median_delay_events": 3600.0
+      },
+      "new category, 15% of events": {
+        "noticed": 12,
+        "trials": 12,
+        "median_delay_events": 600.0
+      },
+      "new category, 1% of events": {
+        "noticed": 12,
+        "trials": 12,
+        "median_delay_events": 4000.0
+      }
+    }
+  }
+}

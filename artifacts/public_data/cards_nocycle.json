@@ -1,0 +1,50 @@
+{
+  "dataset": "cards",
+  "part": "test",
+  "config": "configs/public_cards.yaml with cycle: none",
+  "events": 407051,
+  "events_scored": 402463,
+  "days_scored": 159.7,
+  "drift": {
+    "alarms": 187,
+    "alarms_per_day": 1.1711633216420934,
+    "share_of_checks_active": 0.7267732267732268,
+    "reasons": {
+      "merchant_category:psi": 1405,
+      "amount:ks": 788,
+      "window_features": 425,
+      "channel:psi": 73
+    },
+    "first_alarms": [
+      "2012-10-03 10:22: amount:ks, merchant_category:psi",
+      "2012-10-03 23:57: amount:ks, merchant_category:psi",
+      "2012-10-04 14:35: merchant_category:psi",
+      "2012-10-04 23:18: amount:ks, merchant_category:psi",
+      "2012-10-05 10:45: amount:ks, merchant_category:psi"
+    ]
+  },
+  "small_drift_warnings": {
+    "count": 107,
+    "share_of_checks_active": 0.34915084915084915
+  },
+  "anomaly_alert_rate": 0.018511018404176283,
+  "fraud_rate": 0.005481249208001729,
+  "service": {
+    "alerts": 7450,
+    "alert_rate": 0.018511018404176283,
+    "precision": 0.17838926174496644,
+    "recall": 0.6024478694469628,
+    "cards_with_fraud": 228,
+    "cards_caught": 212,
+    "average_precision": 0.18944127869869135
+  },
+  "largest_amounts_rule": {
+    "alerts": 7450,
+    "alert_rate": 0.018511018404176283,
+    "precision": 0.15651006711409396,
+    "recall": 0.528558476881233,
+    "cards_with_fraud": 228,
+    "cards_caught": 222,
+    "average_precision": 0.186895303217317
+  }
+}
