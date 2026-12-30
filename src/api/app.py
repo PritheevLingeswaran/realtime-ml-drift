@@ -154,6 +154,11 @@ def create_app(config_path: str | None = None) -> FastAPI:
     async def get_state() -> dict:
         return state_view(state)
 
+    @app.get("/history", dependencies=[Depends(client_key)])
+    async def history() -> list[dict]:
+        """Key figures of the last half hour, one sample every two seconds with traffic."""
+        return state.history.samples()
+
     @app.post("/score", dependencies=[Depends(client_key)])
     async def score(e: Event) -> dict:
         return await handle_event(e)
@@ -340,9 +345,16 @@ def create_app(config_path: str | None = None) -> FastAPI:
     if os.path.isdir(frontend_dir):
         @app.get("/")
         async def dashboard() -> FileResponse:
-            return FileResponse(os.path.join(frontend_dir, "index.html"))
+            # Everything the dashboard needs comes from this service, so nothing else may load.
+            headers = {
+                "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
+                "x-content-type-options": "nosniff",
+            }
+            return FileResponse(os.path.join(frontend_dir, "index.html"), headers=headers)
 
-        app.mount("/static", StaticFiles(directory=frontend_dir), name="frontend")
+        # The same paths as on a plain web server, so that the folder also works without this service.
+        for folder in ("css", "js", "fonts"):
+            app.mount(f"/{folder}", StaticFiles(directory=os.path.join(frontend_dir, folder)), name=folder)
 
     return app
 
