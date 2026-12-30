@@ -10,6 +10,7 @@ pip install python-calamine==0.12.0     # reads the Excel file of the next one
 PYTHONPATH=. python scripts/evaluate_public_data.py retail --inject
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --unknown-kinds
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --reported 0.4
+PYTHONPATH=. python scripts/evaluate_real_fraud.py
 ```
 
 Files are downloaded to `data/external` (not part of this repository) and checked against a known
@@ -18,10 +19,10 @@ hash. Raw results are in `artifacts/public_data`.
 | Name | What it is | Used for |
 | --- | --- | --- |
 | `cards` | 1 million card payments with fraud labels, **simulated** by Sparkov, a generator made by others. From a copy of Kaggle `kartik2112/fraud-detection` | Fraud alerts and drift |
-| `ulb` | 284,807 **real** European card payments over two days in 2013, from Université Libre de Bruxelles. No card ids | False drift alarms on amounts |
+| `ulb` | 284,807 **real** European card payments over two days in 2013, from Université Libre de Bruxelles. No card ids. 492 are fraud | [Real fraud](#real-fraud), and false drift alarms on amounts |
 | `retail` | 36,975 **real** orders of a British online shop over two years, without guests and cancellations. [UCI Online Retail II](https://doi.org/10.24432/C5CG6D) by Daqing Chen, CC BY 4.0 | False drift alarms |
 
-There is no result for real fraud with card ids. The best public dataset for that, IEEE-CIS, needs a
+There is no result for real fraud *with card ids*. The best public dataset for that, IEEE-CIS, needs a
 Kaggle login and acceptance of its rules.
 
 ## Fraud alerts
@@ -91,6 +92,33 @@ other, so truly new fraud would be harder.
 
 **Reasons.** For all 3,000 checked alerts of each model, giving the listed values their usual level
 would have prevented the alert. An alert has two to three reasons on average.
+
+## Real fraud
+
+`ulb` has real fraud, confirmed by the bank. Both models learned from the first day (281 frauds) and were
+tested on the second (140,021 payments, 211 frauds). Model settings are those of the service, chosen on
+other data. The test was run once.
+
+There are no card ids, so what this service normally knows about a card's history is missing. The data
+has 28 numbers per payment instead, made by the bank from its own secret features. Recall when 1% of
+payments are flagged, with the range that chance alone would explain (95%):
+
+| Inputs | Largest amounts | Anomaly model | Fraud model | Fraud model, 40% of frauds reported |
+| --- | --- | --- | --- | --- |
+| Amount and hour only | 2% | 2% (0 to 4%) | 8% (4 to 11%) | 9% (6 to 13%) |
+| With the features of the bank | | 51% (44 to 57%) | **86%** (81 to 91%) | 81% (75 to 86%) |
+
+With the bank's features, the fraud model reaches 78% recall at 59% precision when only 0.2% are flagged.
+Its average precision is 0.78, against 0.12 for the anomaly model.
+
+What this shows:
+- **Learning from reported fraud works on real fraud too**, and much better than looking for unusual payments.
+- **Inputs matter more than the model.** With amount and hour alone, both models are nearly useless. Real
+  fraud is not mostly about large amounts, unlike in the simulated `cards`.
+- The 95% recall on simulated data is too optimistic for real life.
+
+What it does not show: whether *this service's* features about a card's history are good enough for real
+fraud. That needs real data with card ids. Two days in 2013 also say nothing about how fast fraud changes.
 
 ## Drift alarms
 

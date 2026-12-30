@@ -35,7 +35,7 @@
   per model version. The dashboard has buttons to mark alerts.
 - `POST /admin/model/train?kind=fraud` trains [a fraud model](docs/fraud_model.md) on that feedback.
 - Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
-- Add `scripts/evaluate_fraud_model.py`.
+- Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
 ### Behaviour changes
 - `time_since_last` was always 0. It now measures the gap to the previous event.
