@@ -28,14 +28,15 @@ streaming:
     poll_timeout_ms: 500
   drift:
     enabled: true
-    drift_start_event: 4000
+    # After burn-in (300 s), 1500 warm-up events and 2000 reference events, at up to 20 events/s.
+    drift_start_event: 12000
     drift_type: mean_shift_amount   # mean_shift_amount | new_category | bursty_entities
 
 feature_engineering:
   window_seconds: 300
-  # Skip model and drift-reference fitting until the windows fill. Set this to at least
-  # window_seconds for any stream that starts cold. 0 keeps the old behaviour.
-  burn_in_seconds: 0
+  # Skip model and drift-reference fitting until the windows fill, so that a cold start is not
+  # learned as normal. null means window_seconds. 0 turns it off.
+  burn_in_seconds: null
   max_events_per_entity: 500
   features:
     - cnt_5m
@@ -98,16 +99,34 @@ drift:
       enabled: true
       delta: 0.002
 
+  # Checks on raw event fields. They catch what the window features smooth out or never see.
+  raw_inputs:
+    enabled: true
+    reference_events: 2000
+    window_events: 1000
+    min_samples: 200
+    numeric_fields: [amount]
+    categorical_fields: [merchant_category, country, channel, device_type]
+    alpha: 0.0001              # false-trigger chance per evaluation, split across all checks
+    min_ks: 0.10
+    min_psi: 0.10
+    tail_fraction: 0.005
+    min_tail_ratio: 3.0
+    enter_consecutive: 2
+    exit_consecutive: 2
+
 adaptation:
   enabled: true
   target_anomaly_rate: 0.01
   min_history: 200
   history_window_size: 2000
   recompute_interval_events: 25
-  initial_threshold: 0.9972
-  min_threshold: 0.9971
+  # Set for scores after burn-in, whose 99th percentile is about 0.97 in every config.
+  # Without burn-in, scores run higher: see configs/benchmark.yaml.
+  initial_threshold: 0.968
+  min_threshold: 0.90
   max_threshold: 0.999
-  max_step: 0.0005
+  max_step: 0.005
   cooldown_seconds: 5
   audit_log_min_delta: 0.001
   audit_log_cooldown_seconds: 30

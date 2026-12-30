@@ -4,6 +4,9 @@ app:
 streaming:
   event_rate_per_sec: 250
   entity_cardinality: 50000
+  drift:
+    # Synthetic source only. Burn-in, warm-up and reference take about 78500 events at this rate.
+    drift_start_event: 100000
 
 monitoring:
   log_level: INFO

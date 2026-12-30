@@ -81,6 +81,9 @@ DRIFT_SCORE_THRESHOLD = Gauge("drift_score_threshold", "Drift score needed to ra
 FEATURE_DRIFT_VALUE = Gauge(
     "feature_drift_value", "Per-feature drift statistic at the last evaluation", ["feature", "detector"]
 )
+DRIFT_CHECK_TRIGGERED = Gauge(
+    "drift_check_triggered", "1 if this drift check fired at the last evaluation", ["check"]
+)
 ADWIN_DETECTIONS_TOTAL = Counter("adwin_detections_total", "Times ADWIN flagged a change in the score stream")
 
 # Drift quality counters/gauges (optional ground truth via event.drift_tag).

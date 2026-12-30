@@ -88,8 +88,10 @@ def ks_stat_threshold(ref_sorted: np.ndarray, cur: np.ndarray, pvalue_threshold:
     n = float(len(ref_sorted))
     m = float(len(cur_sorted))
 
-    cdf_ref = np.searchsorted(ref_sorted, cur_sorted, side="right") / n
-    cdf_cur = np.arange(1, len(cur_sorted) + 1, dtype=float) / m
+    # Look both CDFs up at every observed value, so that repeated values are handled correctly.
+    points = np.concatenate([ref_sorted, cur_sorted])
+    cdf_ref = np.searchsorted(ref_sorted, points, side="right") / n
+    cdf_cur = np.searchsorted(cur_sorted, points, side="right") / m
     d_stat = float(np.max(np.abs(cdf_ref - cdf_cur)))
 
     # Asymptotic KS critical value from alpha ~ pvalue_threshold.

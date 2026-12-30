@@ -13,6 +13,7 @@ import structlog
 
 from src.drift.adaptation import AdaptationConfig, ThresholdController
 from src.drift.monitor import DriftConfig, DriftMonitor
+from src.drift.raw_inputs import RawInputConfig
 from src.feature_engineering.featurizer import Featurizer
 from src.feature_engineering.window_store import EntityWindowStore, WindowConfig
 from src.models.scorer import ModelScorer
@@ -349,6 +350,7 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
             critical_consecutive=int(dcfg.get("critical_consecutive", 2)),
             adwin_enabled=bool(dcfg["prediction_checks"]["adwin"]["enabled"]),
             adwin_delta=float(dcfg["prediction_checks"]["adwin"]["delta"]),
+            raw_inputs=RawInputConfig(**dcfg.get("raw_inputs", {})),
         ),
         feature_names=list(fcfg["features"]),
     )
@@ -455,7 +457,7 @@ def _finalize_scored_event(
     }
     drift_t0 = time.perf_counter()
     with m.DRIFT_LATENCY.time():
-        drift_state = state.drift.update(feats=feats, score=score, ts=e.ts)
+        drift_state = state.drift.update(feats=feats, score=score, ts=e.ts, raw=e.model_dump())
     _ = (time.perf_counter() - drift_t0) * 1000.0
     timings_ms["drift_adwin"] = float(drift_state.adwin_time_ms)
     timings_ms["drift_ks_psi"] = float(drift_state.expensive_checks_time_ms)
@@ -492,6 +494,13 @@ def _finalize_scored_event(
         for feature, stats in drift_state.feature_stats.items():
             for s in stats:
                 m.FEATURE_DRIFT_VALUE.labels(feature=feature, detector=s.kind).set(s.value)
+        for name, stats in drift_state.raw_stats.items():
+            for s in stats:
+                m.FEATURE_DRIFT_VALUE.labels(feature=f"raw_{name}", detector=s.kind).set(s.value)
+                m.DRIFT_CHECK_TRIGGERED.labels(check=f"{name}:{s.kind}").set(float(s.triggered))
+        m.DRIFT_CHECK_TRIGGERED.labels(check="window_features").set(
+            float("window_features" in drift_state.drift_reasons)
+        )
 
     _apply_processing_lag(state, e.ts, ingest_wall_ts)
 
@@ -557,6 +566,7 @@ def _finalize_scored_event(
         "drift_fixed_active": bool(drift_state.drift_fixed_active),
         "drift_warning_active": bool(drift_state.drift_warning_active),
         "drift_evaluated": bool(drift_state.drift_evaluated),
+        "drift_reasons": list(drift_state.drift_reasons),
         "drift_score": float(drift_state.drift_score),
         "drift_threshold": float(drift_state.drift_threshold),
         "drift_vote_ratio": float(drift_state.vote_ratio),
@@ -584,7 +594,9 @@ def _in_burn_in(state: ServiceState, e: Event) -> bool:
     """
     if state.runtime.first_event_ts is None:
         state.runtime.first_event_ts = float(e.ts)
-    burn_in_s = float(state.config["feature_engineering"].get("burn_in_seconds", 0.0))
+    fcfg = state.config["feature_engineering"]
+    burn_in = fcfg.get("burn_in_seconds")
+    burn_in_s = float(fcfg["window_seconds"] if burn_in is None else burn_in)
     return (float(e.ts) - state.runtime.first_event_ts) < burn_in_s
 
 

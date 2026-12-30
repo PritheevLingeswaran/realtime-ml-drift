@@ -15,7 +15,6 @@ feature_engineering:
   # Shorter than the 300s default so the demo fits in a few minutes.
   # The *_5m feature names are fixed in code, so here they cover 60 seconds.
   window_seconds: 60
-  burn_in_seconds: 60
 
 monitoring:
   log_level: INFO
@@ -28,11 +27,3 @@ state:
   restore_on_startup: false
   snapshot:
     enabled: false
-
-adaptation:
-  # base.yaml limits (0.9971 and up) were tuned on cold-start scores. Once the windows are
-  # full, scores never reach them and no anomaly alert can fire.
-  initial_threshold: 0.95
-  min_threshold: 0.80
-  max_threshold: 0.999
-  max_step: 0.01

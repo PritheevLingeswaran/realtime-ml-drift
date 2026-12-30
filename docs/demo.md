@@ -13,7 +13,8 @@ Open http://localhost:3000. The dashboard loads without a login.
 | 0:00 to 1:35 | Warm-up: windows fill, then the model and drift reference are fitted |
 | 1:35 to 3:20 | Stable traffic, status `STABLE` |
 | about 3:20 | Transaction amounts double |
-| about 4:00 | Drift score crosses the limit and the status turns to `DRIFT` |
+| a few seconds later | The raw `amount` checks fire and the status turns to `DRIFT` |
+| about 4:00 | The slower window-feature score crosses its limit too |
 
 Prometheus is at http://localhost:9090. To run another config: `RTML_CONFIG=configs/dev.yaml docker compose up`.
 Kafka is optional: `docker compose --profile kafka up`.
@@ -21,10 +22,22 @@ Kafka is optional: `docker compose --profile kafka up`.
 ## Detection results by drift type
 
 ```bash
-PYTHONPATH=. python scripts/evaluate_drift_scenarios.py --config configs/demo.yaml --seeds 5
+PYTHONPATH=. python scripts/evaluate_drift_scenarios.py --config configs/demo.yaml --first-seed 101 --seeds 20
 ```
 
-Results are saved to `artifacts/drift_scenarios.json`.
+Settings were chosen on seeds 1 to 5. These results are for seeds 101 to 120, saved in
+`artifacts/drift_scenarios.json`. "Before" is the same test without the raw input checks.
+
+| Drift type | Detected before | Detected now | Recall before | Recall now | Median delay before | Median delay now |
+| --- | --- | --- | --- | --- | --- | --- |
+| Amounts double | 20 of 20 | 20 of 20 | 0.41 | 0.94 | 3700 events | 500 events |
+| 3% of amounts spike 12x | 0 of 20 | 20 of 20 | 0.00 | 0.85 | never | 900 events |
+| New categories (19% of traffic) | 0 of 20 | 20 of 20 | 0.00 | 0.94 | never | 500 events |
+
+There were no false alarms before or after. Smaller changes are harder: a 10% rise in amounts was
+caught in 12 of 20 streams, spikes in 1% of amounts in 2 of 20, and a new category with 1% of
+traffic in none. All traffic here is synthetic and steady. Real traffic has daily and weekly
+patterns that a fixed reference would flag, so expect to tune this before production use.
 
 ## Manual steps
 

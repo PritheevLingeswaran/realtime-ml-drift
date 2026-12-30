@@ -21,6 +21,11 @@ benchmark_profile:
     rate_feedback_enabled: true
     target_tolerance_abs: 0.0025
 
+feature_engineering:
+  # The replay file packs thousands of events into under a second, so windows never fill by time
+  # and a time-based burn-in would skip the whole run. The thresholds above are tuned for this.
+  burn_in_seconds: 0
+
 monitoring:
   logging:
     sample_rate: 0.01
