@@ -13,6 +13,7 @@
 | Other websites | Cross-origin requests are off unless `api.cors_allowed_origins` lists the origin. The dashboard loads nothing from other websites, and a content security policy makes sure of it. |
 | Vulnerable packages | Versions and hashes are pinned in `requirements.lock`, and CI runs `pip-audit` on it. |
 | Snapshot tampering | Snapshots are plain JSON. No pickle is loaded, so a changed file cannot run code. |
+| Live Wikipedia stream | Optional and off by default. It only reads from `stream.wikimedia.org`, sends no data about you, and lines that make no sense are skipped. |
 | Teaching the model wrong things | Whoever sends feedback decides what the next fraud model learns. So `POST /feedback` needs the admin key, is written to the audit log, and a new model is used only after someone approves it. |
 | Container escape | No root, no capabilities, read-only file system. |
 
