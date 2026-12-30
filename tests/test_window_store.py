@@ -35,8 +35,8 @@ def test_window_eviction_by_time() -> None:
 
     w = list(store.get_window(ent))
     assert len(w) == 2
-    assert w[0].amount == 20.0
-    assert w[1].amount == 30.0
+    assert w[0].numbers == (20.0,)
+    assert w[1].numbers == (30.0,)
 
 
 def test_no_leakage_drop_current_event() -> None:
@@ -49,8 +49,8 @@ def test_no_leakage_drop_current_event() -> None:
     store.add(e2)
     feats = store.compute_features(e2)
     # prior window should have only e1
-    assert feats["cnt_5m"] == 1.0
-    assert feats["amt_sum_5m"] == 10.0
+    assert feats["count"] == 1.0
+    assert feats["amount_sum"] == 10.0
 
 
 def test_incremental_uniq_counts_with_eviction() -> None:
@@ -67,14 +67,14 @@ def test_incremental_uniq_counts_with_eviction() -> None:
     store.add(e2)
     store.add(e3)
     feats = store.compute_features(e3)
-    assert feats["uniq_merchant_5m"] == 2.0
+    assert feats["unique_merchant_id"] == 2.0
 
     # Event at t0 is out of window and should be evicted from unique counts.
     e4 = mk_event(4, t0 + 5, ent, 40.0)
     e4.merchant_id = "m2"
     store.add(e4)
     feats2 = store.compute_features(e4)
-    assert feats2["uniq_merchant_5m"] == 1.0
+    assert feats2["unique_merchant_id"] == 1.0
 
 
 def _ref_features(window: Iterable[Event], e: Event) -> dict[str, float]:
@@ -83,12 +83,12 @@ def _ref_features(window: Iterable[Event], e: Event) -> dict[str, float]:
         w = w[:-1]
     if not w:
         return {
-            "cnt_5m": 0.0,
-            "amt_sum_5m": 0.0,
-            "amt_mean_5m": 0.0,
-            "amt_std_5m": 0.0,
-            "uniq_merchant_5m": 0.0,
-            "uniq_country_5m": 0.0,
+            "count": 0.0,
+            "amount_sum": 0.0,
+            "amount_mean": 0.0,
+            "amount_std": 0.0,
+            "unique_merchant_id": 0.0,
+            "unique_country": 0.0,
             "time_since_last": 0.0,
             "rate_per_min": 0.0,
         }
@@ -96,12 +96,12 @@ def _ref_features(window: Iterable[Event], e: Event) -> dict[str, float]:
     first_ts = min(x.ts for x in w)
     dur = max(1.0, e.ts - first_ts)
     return {
-        "cnt_5m": float(len(w)),
-        "amt_sum_5m": float(amts.sum()),
-        "amt_mean_5m": float(amts.mean()),
-        "amt_std_5m": float(amts.std()),
-        "uniq_merchant_5m": float(len({x.merchant_id for x in w})),
-        "uniq_country_5m": float(len({x.country for x in w})),
+        "count": float(len(w)),
+        "amount_sum": float(amts.sum()),
+        "amount_mean": float(amts.mean()),
+        "amount_std": float(amts.std()),
+        "unique_merchant_id": float(len({x.merchant_id for x in w})),
+        "unique_country": float(len({x.country for x in w})),
         "time_since_last": float(max(0.0, e.ts - w[-1].ts)),
         "rate_per_min": float((len(w) / dur) * 60.0),
     }
@@ -134,12 +134,12 @@ def test_incremental_features_match_reference_deque_logic() -> None:
         exp = _ref_features(dq, e)
 
         for k in (
-            "cnt_5m",
-            "amt_sum_5m",
-            "amt_mean_5m",
-            "amt_std_5m",
-            "uniq_merchant_5m",
-            "uniq_country_5m",
+            "count",
+            "amount_sum",
+            "amount_mean",
+            "amount_std",
+            "unique_merchant_id",
+            "unique_country",
             "rate_per_min",
         ):
             assert abs(got[k] - exp[k]) < 1e-9, k
