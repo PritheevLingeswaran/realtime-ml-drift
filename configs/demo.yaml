@@ -1,0 +1,38 @@
+# Grafana demo: stable traffic, then a 2x jump in transaction amounts at about 3m20s.
+app:
+  env: demo
+
+streaming:
+  source: synthetic
+  event_rate_per_sec: 100
+  entity_cardinality: 600
+  drift:
+    enabled: true
+    drift_start_event: 20000
+    drift_type: mean_shift_amount
+
+feature_engineering:
+  # Shorter than the 300s default so the demo fits in a few minutes.
+  # The *_5m feature names are fixed in code, so here they cover 60 seconds.
+  window_seconds: 60
+  burn_in_seconds: 60
+
+monitoring:
+  log_level: INFO
+
+api:
+  start_background_stream: true
+
+state:
+  # Always start the demo from a clean state.
+  restore_on_startup: false
+  snapshot:
+    enabled: false
+
+adaptation:
+  # base.yaml limits (0.9971 and up) were tuned on cold-start scores. Once the windows are
+  # full, scores never reach them and no anomaly alert can fire.
+  initial_threshold: 0.95
+  min_threshold: 0.80
+  max_threshold: 0.999
+  max_step: 0.01

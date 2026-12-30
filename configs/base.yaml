@@ -33,6 +33,9 @@ streaming:
 
 feature_engineering:
   window_seconds: 300
+  # Skip model and drift-reference fitting until the windows fill. Set this to at least
+  # window_seconds for any stream that starts cold. 0 keeps the old behaviour.
+  burn_in_seconds: 0
   max_events_per_entity: 500
   features:
     - cnt_5m

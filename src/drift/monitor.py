@@ -188,9 +188,8 @@ class DriftMonitor:
             else int(self.cfg.evaluation_interval)
         )
         if (self._eval_tick % max(1, interval)) != 0:
-            self._state.drift_active = False
-            self._state.drift_fixed_active = False
-            self._state.drift_warning_active = False
+            # Hold the last verdict between evaluations. Clearing it here would let the
+            # threshold adapt during drift and would disable the exit hysteresis below.
             self._state.drift_evaluated = False
             return self._state
 
