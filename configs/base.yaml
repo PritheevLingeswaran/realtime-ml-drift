@@ -3,6 +3,10 @@ app:
   env: dev
   seed: 42
 
+# What the events are about: payments, logins, machines, or a file of your own.
+# See docs/use_cases.md. The environment variable USE_CASE overrides it.
+use_case: payments
+
 streaming:
   source: synthetic          # synthetic | replay | kafka
   replay_path: data/raw/streams/dev_stream.jsonl
@@ -48,16 +52,8 @@ feature_engineering:
   max_events_per_entity: 500
   # Idle entities are forgotten after window_seconds. This caps a flood of new ids.
   max_entities: 200000
-  features:
-    - amount           # of the event itself; all others describe earlier events
-    - cnt_5m
-    - amt_sum_5m
-    - amt_mean_5m
-    - amt_std_5m
-    - uniq_merchant_5m
-    - uniq_country_5m
-    - time_since_last
-    - rate_per_min
+  # Inputs of the anomaly model. null = everything the use case offers.
+  features: null
 
 model:
   type: isolation_forest     # isolation_forest | zscore
@@ -137,8 +133,8 @@ drift:
     reference_events_per_hour: 1000
     window_events: 1000
     min_samples: 200
-    numeric_fields: [amount]
-    categorical_fields: [merchant_category, country, channel, device_type]
+    numeric_fields: null       # null = all numbers of the use case
+    categorical_fields: null   # null = all categories of the use case
     alpha: 0.0001              # false-trigger chance per evaluation, split across all checks
     min_ks: 0.10
     min_psi: 0.10
