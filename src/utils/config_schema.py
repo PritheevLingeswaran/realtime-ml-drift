@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src.schemas.use_case import UseCase
+from src.streaming.wikipedia_source import CATEGORIES, IDS, NUMBERS, WikipediaConfig
 
 Fraction = Annotated[float, Field(ge=0, le=1)]
 PositiveInt = Annotated[int, Field(gt=0)]
@@ -72,8 +73,13 @@ class _SyntheticDrift(_Section):
     )
 
 
+class _Wikipedia(_Section):
+    history_hours: Annotated[float, Field(ge=0, le=72)] = 6.0
+    user_agent: Annotated[str, Field(min_length=1, max_length=300)] = WikipediaConfig.user_agent
+
+
 class _Streaming(_Section):
-    source: Literal["synthetic", "replay", "kafka"]
+    source: Literal["synthetic", "replay", "kafka", "wikipedia"]
     replay_path: str
     event_rate_per_sec: Annotated[float, Field(gt=0)]
     max_events: Annotated[int, Field(ge=0)]
@@ -82,6 +88,7 @@ class _Streaming(_Section):
     ingestion: _Ingestion = _Ingestion()
     micro_batch: _MicroBatch = _MicroBatch()
     kafka: _Kafka
+    wikipedia: _Wikipedia = _Wikipedia()
     drift: _SyntheticDrift = _SyntheticDrift()
 
 
@@ -344,6 +351,9 @@ def _field_problems(cfg: dict[str, Any]) -> list[str]:
             problems.append(
                 f"  {setting}: {', '.join(unknown)} not in use case {name}, which has {', '.join(known)}"
             )
+    fields = (set(case.numbers), set(case.categories), set(case.ids))
+    if section(cfg, "streaming").get("source") == "wikipedia" and fields != (NUMBERS, CATEGORIES, IDS):
+        problems.append("  streaming.source: wikipedia needs use_case wikipedia, or one with the same fields")
     # Payments have a generator of their own.
     synthetic = section(cfg, "streaming").get("source") == "synthetic"
     invents_events = synthetic and section(cfg, "api").get("start_background_stream")
