@@ -12,6 +12,7 @@ PYTHONPATH=. python scripts/evaluate_fraud_model.py --unknown-kinds
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --reported 0.4
 PYTHONPATH=. python scripts/evaluate_real_fraud.py
 PYTHONPATH=. python scripts/evaluate_machine.py
+PYTHONPATH=. python scripts/evaluate_wikipedia.py     # collects 36 hours of edits first
 ```
 
 Files are downloaded to `data/external` (not part of this repository) and checked against a known
@@ -149,6 +150,33 @@ The anomaly model flags something almost every day, so its hits during a leak me
 **The drift alarm was no use here.** In February and March, two months without a failure, it was on for 67% to
 93% of the time with the three settings tried. One machine wanders with load, weather and wear, and there are no
 others to even that out. So it is off for this use case.
+
+## Live edits of Wikipedia
+
+Which edits of English Wikipedia will be undone? The data is the public stream that `configs/live_wikipedia.yaml`
+also follows live. The models learned from 24 hours (29 December 2026, 80,940 edits), using only what was known at
+the end of them: 2,543 of the edits had been undone by then. They were tested once on the next nine hours, 30,761
+edits, of which 798 (2.6%) were undone by someone else later. Model settings are those chosen for payments.
+
+| | Anomaly model | Newest editors first | Learned model |
+| --- | --- | --- | --- |
+| Average precision | 0.02 | 0.17 | **0.30** |
+| Flagging 1%: precision | 2% | 27% | **46%** |
+| Flagging 1%: recall | 1% | 10% | **18%** |
+| Flagging 5%: precision | 0.4% | 19% | **23%** |
+| Flagging 5%: recall | 1% | 37% | **45%** |
+
+- **Unusual does not mean bad.** The most unusual editors make hundreds of tidy edits an hour. The anomaly model
+  flags them, and does worse than guessing.
+- **A simple rule comes far.** Editors with few edits are undone more often. The learned model is clearly better,
+  but most of what it uses is the experience of the editor.
+- **It does not read the text.** That is where most bad edits would show, so more than half are missed.
+- Undone is not the same as bad: editors also disagree. And some edits will be undone after the test ended.
+- One day of learning and nine hours of testing say nothing about other days. The stream reaches back a few
+  days only, so others can repeat the test but not on the same edits.
+
+The drift checks were on nearly all the time, because a single busy editor can make a third of all edits. They
+are off for this use case.
 
 ## Drift alarms
 
