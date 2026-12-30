@@ -1,0 +1,35 @@
+# Live edits of English Wikipedia, from the public stream of the Wikimedia Foundation. Which edits
+# will be undone? The answers come from the editors themselves: undoing an edit is public too.
+# Run it with configs/live_wikipedia.yaml. The fields are filled by src/streaming/wikipedia_source.py.
+events:
+  words:
+    event: edit
+    events: edits
+    entity: editor
+    entities: editors
+    problem: undone edit
+    problems: undone edits
+    confirm: Bad edit
+    deny: Good edit
+  link: "https://en.wikipedia.org/w/index.php?diff={event_id}"
+  numbers:
+    added: {label: added text, plural: amounts of added text, unit: bytes, min: 0, decimals: 0}
+    removed: {label: removed text, plural: amounts of removed text, unit: bytes, min: 0, decimals: 0}
+    page_size: {label: page size, plural: page sizes, unit: bytes, min: 0, decimals: 0, follow: []}
+    edits_before: {label: edits ever made by this editor, plural: numbers of earlier edits, min: 0, decimals: 0, follow: []}
+    account_age: {label: account age, plural: account ages, unit: days, min: 0, decimals: 0, follow: []}
+  categories:
+    editor_type: {label: kind of editor, plural: kinds of editors, values: [registered, temporary]}
+    summary: {label: edit summary, plural: kinds of edit summaries, values: [none, section only, written]}
+    kind: {label: kind of edit, plural: kinds of edits, values: [change, minor change, undoes others]}
+  ids:
+    page: {label: page, plural: pages}
+
+feature_engineering:
+  window_seconds: 3600
+
+drift:
+  # A single busy editor can make a third of all edits for hours. On 36 real hours these checks were on
+  # nearly all the time, also when each hour was compared with the same hour of the day before.
+  raw_inputs: {enabled: false}
+  small_drift: {enabled: false}
