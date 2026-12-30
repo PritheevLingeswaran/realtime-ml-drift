@@ -37,6 +37,15 @@
 - Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
+### Any kind of event
+- `USE_CASE` or `use_case` chooses what the events are about: `payments`, `logins`, `machines`, or
+  [your own file](docs/use_cases.md). Payment scores are identical to before.
+- Numbers can be compared with the average of their own entity (`follow: [change]`), for sensors.
+- Features have clearer names: `cnt_5m` is now `count`, `amt_sum_5m` `amount_sum`, `uniq_country_5m`
+  `unique_country`, and so on. Old snapshots are not used.
+- Add `scripts/evaluate_machine.py`, a test on real sensor data, and `GET /use_case`.
+- The public copy of the dashboard has a recording for each use case.
+
 ### Dashboard
 - New dashboard: one clear status, alerts with the values behind them, the steps from feedback to a new
   model, and service figures. It works on phones, with the keyboard, and in light and dark.
