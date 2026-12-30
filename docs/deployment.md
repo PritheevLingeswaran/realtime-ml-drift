@@ -66,5 +66,8 @@ replica, `Recreate` strategy, a volume at `/app/data/processed`, `/health/live` 
 2. Build, then run `python scripts/smoke_test_image.py <image>`.
 3. Run `docker compose -f docker-compose.prod.yml up -d --build`.
 
+The feedback file `snapshot.feedback.db` on the same volume survives all of these. It needs about 570
+bytes per event, 1.1 GB with the default of 2 million, see [`fraud_model.md`](fraud_model.md#limits).
+
 A snapshot is not used if its format, the feature list, the window size or the model settings have
 changed. The service then starts clean and keeps the old file as `snapshot.json.rejected`.

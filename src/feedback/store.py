@@ -25,7 +25,6 @@ from src.feature_engineering.featurizer import Row
 from src.models.fraud_model import TrainingData
 
 DAY_S = 86400.0
-# Few large writes: after each one, the scoring thread may continue on a CPU core with a cold cache.
 FLUSH_EVENTS = 1000
 FLUSH_SECONDS = 5.0
 # If the disk is this many writes behind, new events are not remembered.
@@ -47,6 +46,13 @@ CREATE TABLE IF NOT EXISTS scored (
 );
 CREATE INDEX IF NOT EXISTS scored_ts ON scored (ts);
 CREATE INDEX IF NOT EXISTS scored_fraud ON scored (is_fraud) WHERE is_fraud = 1;
+"""
+
+_INSERT = """
+INSERT OR IGNORE INTO scored (event_id, ts, score, flagged, model_version, row)
+SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+       json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]')
+FROM json_each(?)
 """
 
 
@@ -149,11 +155,9 @@ class FeedbackStore:
             with self._db() as db:
                 # After a crash, Kafka sends some events again. The first score is the one that
                 # was acted on, so it stays.
-                db.executemany(
-                    "INSERT OR IGNORE INTO scored (event_id, ts, score, flagged, model_version, row)"
-                    " VALUES (?, ?, ?, ?, ?, ?)",
-                    [(*b[:3], int(b[3]), b[4], to_json(b[5]).decode()) for b in batch],
-                )
+                # One statement for the whole batch. executemany takes Python's global lock again
+                # for every row, which makes scoring in the other thread half as fast.
+                db.execute(_INSERT, (to_json(batch).decode(),))
                 # Known frauds are rare and precious, so they are never forgotten.
                 db.execute(
                     "DELETE FROM scored WHERE id <= (SELECT MAX(id) FROM scored) - ?"

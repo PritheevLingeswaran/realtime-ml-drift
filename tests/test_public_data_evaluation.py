@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scripts import evaluate_fraud_model as fraud
 from scripts import evaluate_public_data as pub
 
 
@@ -93,3 +94,24 @@ def test_injected_changes_are_counted() -> None:
     assert result["drift"]["new category, 1% of events"]["noticed"] == 0
     small = result["small_drift"]["new category, 1% of events"]
     assert small["noticed"] == small["trials"] > 0
+
+
+def test_fraud_model_is_tested_on_later_events_only() -> None:
+    # Fraud is an ordinary amount in category "c", so it takes labels to find it.
+    events = [
+        (e.model_copy(update={"amount": min(e.amount, 60.0)}), e.merchant_category == "c" and e.amount > 30)
+        for e, _ in _purchases(9000)
+    ]
+    learn, test = events[:7000], events[7000:]
+    result = fraud.evaluate(
+        learn, test, "configs/demo.yaml", reported=0.5, with_unknown_kinds=True, log=lambda _: None
+    )
+    assert result["test_events"] == 2000
+    assert result["test_frauds"] == sum(y for _, y in test)
+    known = sum(y for _, y in learn)
+    assert 0.3 * known < result["frauds_learned_from"] < 0.6 * known
+    new, old = result["fraud_model"], result["anomaly_model"]
+    assert new["average_precision"] > 0.9 > 0.5 > old["average_precision"]
+    assert new["reasons"]["share_where_reasons_are_enough"] == 1.0
+    # All fraud is in one category. Without it there is nothing left to learn from.
+    assert set(result["frauds_of_a_kind_never_reported_before"]) == {"c"}

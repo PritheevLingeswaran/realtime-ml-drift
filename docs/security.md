@@ -13,6 +13,7 @@
 | Other websites | Cross-origin requests are off unless `api.cors_allowed_origins` lists the origin. |
 | Vulnerable packages | Versions and hashes are pinned in `requirements.lock`, and CI runs `pip-audit` on it. |
 | Snapshot tampering | Snapshots are plain JSON. No pickle is loaded, so a changed file cannot run code. |
+| Teaching the model wrong things | Whoever sends feedback decides what the next fraud model learns. So `POST /feedback` needs the admin key, is written to the audit log, and a new model is used only after someone approves it. |
 | Container escape | No root, no capabilities, read-only file system. |
 
 ## What you still have to provide
@@ -20,10 +21,13 @@
 - TLS, through a reverse proxy.
 - The rate limit sees the address of the proxy, not of the caller. Limit callers at the proxy.
 - Network rules for `/metrics`, Prometheus and Grafana.
-- Disk encryption. Snapshots and `alerts.jsonl` contain entity ids, amounts and merchants.
+- Disk encryption. Snapshots and `alerts.jsonl` contain entity ids, amounts and merchants. The feedback
+  file contains event ids, amounts, categories and countries, for up to `feedback.max_events` events.
+  Set that number to match how long you may keep such data. Known frauds are kept forever.
 - A secret manager and key rotation. Changing a key needs a restart.
 - One shared key per role gives no per-user permissions. `x-admin-actor` is written to the audit log
   but is not verified.
+- The dashboard keeps the keys in the browser tab until it is closed.
 - The dashboard loads fonts and Chart.js from public CDNs.
 
 ## Not logged

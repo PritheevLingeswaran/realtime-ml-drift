@@ -30,6 +30,13 @@
 - Single events are scored about 15 times faster, with identical scores.
 - Add `scripts/load_test_api.py`. The README shows current measurements.
 
+### Learning from feedback
+- `POST /feedback` says which events were fraud. `GET /feedback/quality` shows precision and recall
+  per model version. The dashboard has buttons to mark alerts.
+- `POST /admin/model/train?kind=fraud` trains [a fraud model](docs/fraud_model.md) on that feedback.
+- Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
+- Add `scripts/evaluate_fraud_model.py`.
+
 ### Behaviour changes
 - `time_since_last` was always 0. It now measures the gap to the previous event.
 - Amount statistics are exact. Rounding errors used to leak into the scores.

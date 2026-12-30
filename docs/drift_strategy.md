@@ -62,12 +62,16 @@ it and calls `POST /admin/refresh_reference`.
 Those are operational decisions requiring human review, rollback plans, and post-incident analysis.
 
 ## Replacing the model
+There are two kinds. The anomaly model learns what is usual, without labels. The fraud model learns
+from events that people reported as fraud, see [`fraud_model.md`](fraud_model.md).
+
 A new model is not automatically better: in [our test](evaluation_public_data.md#does-retraining-help)
 it did not find fraud better, and recent traffic may contain the very attack we want to catch. So it
 happens in steps, and a person decides:
 
-1. `POST /admin/model/train` trains a shadow model on the last 5000 scored events. It scores every
-   event from then on, but its scores are not used.
+1. `POST /admin/model/train` trains a shadow model on the last 5000 scored events, or with
+   `?kind=fraud` on the feedback so far. It scores every event from then on, but its scores are not
+   used.
 2. `GET /admin/model` shows how many alerts each model gives and lists events that only one of them
    flags. Look some of them up.
 3. `POST /admin/model/promote` switches, once both have scored 2000 events. The threshold is set for

@@ -57,6 +57,11 @@ The ML pipeline is designed for streaming operation rather than batch retraining
   - Keep a `ZScore` baseline available as a deterministic, online-friendly fallback.
   - Never retrain automatically. `/admin/model` trains a second model that only scores along, compares
     the two, and switches when someone approves.
+  - Learn from people: `POST /feedback` says which events were fraud, and
+    `POST /admin/model/train?kind=fraud` trains gradient boosted trees on that. See
+    [`docs/fraud_model.md`](docs/fraud_model.md).
+- `Alert reasons`
+  - Every alert says why, for example "amount 751.72 is 9 times this account's average of 85.51".
 - `Inference pipeline`
   - Ingest event
   - Update entity window
@@ -94,7 +99,16 @@ chosen on the first nine months, results are for the following five:
 | Recall | 55 to 58% | 51% |
 | Defrauded cards reached | 207 to 211 of 228 | 222 of 228 |
 
-The service is only slightly better than a simple rule, and reaches fewer cards. Comparing each hour
+Without labels, the service is only slightly better than a simple rule, and reaches fewer cards. That
+changes once people report fraud and a model learns from it. Same months, about the same number of alerts:
+
+| | Before feedback | [After learning from feedback](docs/fraud_model.md) |
+| --- | ---: | ---: |
+| Precision | 28% | 44% |
+| Recall | 55% | 95% |
+| Defrauded cards reached | 208 of 230 | 229 of 230 |
+
+The data is simulated and its fraud looks the same all year, so expect less in real life. Comparing each hour
 with the same hour in the past cut drift alarms from 187 to 5, all in the Christmas season.
 [`docs/evaluation_public_data.md`](docs/evaluation_public_data.md) has the details, tests on real
 payments and orders, and what this does not show.
@@ -116,12 +130,13 @@ API test run on the same machine, so a real network adds to these times.
 
 | What | Result | Command |
 | --- | --- | --- |
-| API, 1 client | p50 `0.7 ms`, p95 `0.8 ms`, p99 `0.9 ms`, `1370` requests/s | `scripts/load_test_api.py` |
-| API, 3 clients | p50 `1.1 ms`, p95 `2.3 ms`, p99 `7 ms`, `1720` requests/s | `scripts/load_test_api.py` |
-| Stream, one event at a time | `5200` events/s, no drops or crashes in 30 seconds | `scripts/soak_test.py --smoke_mode --smoke_seconds 30` |
+| API, 1 client | p50 `0.7 ms`, p95 `1.2 ms`, p99 `1.5 ms`, `1280` requests/s | `scripts/load_test_api.py` |
+| API, 3 clients | p50 `1.2 ms`, p95 `2.9 ms`, p99 `8 ms`, `1550` requests/s | `scripts/load_test_api.py` |
+| Stream, one event at a time | `4700` events/s, no drops or crashes in 30 seconds | `scripts/soak_test.py --smoke_mode --smoke_seconds 30` |
 
 Before the trees were evaluated together (`src/models/small_batch_forest.py`), the same API test gave
-p50 `2.4 ms` and `410` requests/s. The scores are identical.
+p50 `2.4 ms` and `410` requests/s. The scores are identical. Remembering every event for feedback costs
+about a tenth of the throughput.
 
 Older, longer runs on another machine are in [`docs/benchmark_report.md`](docs/benchmark_report.md),
 [`docs/soak_report.md`](docs/soak_report.md) (6 hours) and `artifacts/live_run_summary.json`. They were
@@ -160,6 +175,8 @@ Representative response:
   "threshold": 0.8123
 }
 ```
+
+An event that is flagged also gets `reasons`, a list of sentences.
 
 ## Demo
 
@@ -252,7 +269,7 @@ The system is realistic about failure modes and includes guardrails, but it is n
 
 - Add dashboard screenshots and a short demo video
 - Expand live evaluation with longer soak tests and multi-node deployment scenarios
-- Test on real fraud with card ids (IEEE-CIS), and compare with a model trained on fraud labels
-- Add richer drift labeling and incident review workflows
+- Test on real fraud with card ids (IEEE-CIS)
+- Add richer drift labeling
 - Support automated experiment tracking for benchmark and threshold-sweep runs
 - Add tested Kubernetes manifests

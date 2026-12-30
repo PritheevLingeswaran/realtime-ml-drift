@@ -8,6 +8,8 @@ PYTHONPATH=. python scripts/evaluate_public_data.py cards --inject
 PYTHONPATH=. python scripts/evaluate_public_data.py ulb --inject
 pip install python-calamine==0.12.0     # reads the Excel file of the next one
 PYTHONPATH=. python scripts/evaluate_public_data.py retail --inject
+PYTHONPATH=. python scripts/evaluate_fraud_model.py --unknown-kinds
+PYTHONPATH=. python scripts/evaluate_fraud_model.py --reported 0.4
 ```
 
 Files are downloaded to `data/external` (not part of this repository) and checked against a known
@@ -41,13 +43,54 @@ of the defrauded cards.** Fraud in this data is mostly about large amounts. On t
 choosing settings, average precision was 0.35, so part of that advantage did not carry over.
 
 Two reasons for the modest result:
-- The model never sees a fraud label. With labels, a supervised model should be tried first.
+- The model never sees a fraud label. The next section shows how much labels help.
 - Features describe the last day of a card. After one unusual payment, the next normal ones look
   unusual too.
 
 This test also found a mistake. The model used to see only *earlier* payments, so an unusual amount
 raised the score of the next payment instead of its own. `amount` is now a feature. On January to
 September, that raised recall from about 38% to 52% at 1% of payments flagged.
+
+## Learning from reported fraud
+
+[The fraud model](fraud_model.md) learned from January to September and was tested on October to March.
+The payments went through the service's own code in their real order: scored by the anomaly model,
+stored, reported as fraud, learned from. The model type and all settings were chosen on January to
+September. Then the code was committed, and the later months were run once.
+
+| October to March, 407,051 payments, 2,224 frauds | Anomaly model | Fraud model | Fraud model, only 40% of frauds reported |
+| --- | --- | --- | --- |
+| Payments flagged | 1.1% | 1.2% | 1.1% |
+| Precision | 28% | 44% | 45% |
+| Recall | 55% | **95%** | 92% |
+| Average precision | 0.22 | 0.96 | 0.94 |
+| Defrauded cards with at least one alert | 208 of 230 | 229 of 230 | 228 of 230 |
+
+The anomaly model differs a little from the table above, because here it was fitted in January instead
+of October and drift alarms do not pause the threshold.
+
+**Do not expect these numbers in real life:**
+- The data is simulated. The simulator uses the same few fraud patterns all year, mostly large amounts
+  late in the evening and at night in a few categories. Real fraudsters change what they do.
+- The results of the anomaly model for October to March were already known when the fraud model was
+  built. They were not used for it, but these months were not completely unseen.
+- "Reported" here means correct and in time. Real reports have mistakes.
+
+What happens when a kind of fraud is new? For each of the four most common categories, a model was trained
+without any fraud from it. All flag 1% of payments. Recall for that category:
+
+| Category | Anomaly model | Fraud model | Fraud model that never saw it |
+| --- | --- | --- | --- |
+| `shopping_net` | 68% | 99.6% | 89% |
+| `grocery_pos` | 32% | 100% | 53% |
+| `misc_net` | 63% | 99.7% | 93% |
+| `shopping_pos` | 65% | 99.6% | 64% |
+
+It loses a lot, though it is rarely worse than the anomaly model here. The categories still resemble each
+other, so truly new fraud would be harder.
+
+**Reasons.** For all 3,000 checked alerts of each model, giving the listed values their usual level
+would have prevented the alert. An alert has two to three reasons on average.
 
 ## Drift alarms
 
