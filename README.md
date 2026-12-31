@@ -37,7 +37,7 @@ With Wikipedia it is the same: editors undo bad edits, and the service learns fr
 
 ## Results
 
-Everything was fixed before each test, and each test was run once. Numbers are for flagging the 1% of which the
+Everything was fixed before each test. Each was run once, and the weather test again after a bug in it was fixed. Numbers are for flagging the 1% of which the
 model is most sure. [`docs/evaluation_public_data.md`](docs/evaluation_public_data.md) has the details.
 
 **Weather.** Learned from five days of readings and official warnings at 800 US stations, tested on the next three
@@ -45,8 +45,8 @@ days. 6 to 7% of all readings fall under an official warning or advisory.
 
 | Flagged readings that were under an official warning | Anomaly model | Strongest gusts first | Learned model |
 | --- | ---: | ---: | ---: |
-| At the same stations | 25% | 32% | **64%** |
-| At 400 stations it had never seen | 40% | 49% | **70%** |
+| At the same stations | 26% | 32% | **61%** |
+| At 400 stations it had never seen | 40% | 49% | **65%** |
 
 **Wikipedia.** Learned from one day of edits, tested on the next nine hours. 2.6% of all edits are undone later.
 
@@ -57,7 +57,7 @@ days. 6 to 7% of all readings fall under an official warning or advisory.
 **What both show:** looking for the unusual is not enough. Learning from what turned out to be true is much better,
 also than a simple rule.
 
-At this setting most cases are missed: 10% of the readings under a warning are flagged, and 18% of the undone edits.
+At this setting most cases are missed: about 10% of the readings under a warning are flagged, and 18% of the undone edits.
 Flagging more finds more, with more false alerts.
 
 **Earlier tests.** The service was first built and tested on card payments, including real fraud. The fraud model
@@ -129,6 +129,9 @@ millisecond.
 | --- | --- | --- |
 | "Time is between 12:00 and 13:00" was the reason for weather alerts | With one day to learn from, the model remembered when it had been foggy | The hour is no input for weather: `use_hour` in `configs/use_cases/weather.yaml` |
 | After a restart, a whole day of weather was counted twice | The service remembered the last 200,000 readings, but a day has 207,000. The oldest counted as new and pushed out the next, and so on | Remember 400,000: `dedupe_cache_size` in `configs/live_weather.yaml` |
+| One bad download froze the weather stream forever, without an error | The missing header raised `StopIteration` in another thread. Python cannot pass that on, so the service waited for an answer that never came | Raise a normal error and try again: `src/streaming/weather_source.py` |
+| "The weather has changed" was on nearly all the time | It compared today with yesterday, and the weather is different every day. I had only tested the first day | Limits above the normal change between days, checked with real days and made-up faults: `configs/use_cases/weather.yaml` |
+| The model learned that thunderstorms are harmless | Past warnings were looked up every two hours, but storm warnings are shorter. 17 of 18 were missed | Ask for storm warnings by time span: `add_storms` in the same file |
 | Normal traffic looked like drift | The reference was learned while the time windows were still filling up | Wait until they are full: `burn_in_seconds` in `src/streaming/runner.py` |
 | The threshold kept moving during drift | The drift flag was cleared between two checks, so it was on for 1 of 200 events | Keep the last verdict until the next check: `src/drift/monitor.py` |
 | Saving events nearly halved the speed | Two threads passed Python's global lock back and forth for every row | One SQL statement per batch: `src/feedback/store.py` |
