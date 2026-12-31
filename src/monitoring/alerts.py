@@ -50,6 +50,12 @@ class AlertStore:
         with open(path, "a", encoding="utf-8") as f:
             f.write(line)
 
+    def confirm(self, answers: dict[str, bool]) -> None:
+        """Note what people said about recent alerts."""
+        for alert in self._buf:
+            if alert.event_id in answers:
+                alert.confirmed = answers[alert.event_id]
+
     def list(self, limit: int = 200) -> list[Alert]:
         out = []
         for i, a in enumerate(self._buf):
