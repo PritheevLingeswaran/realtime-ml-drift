@@ -16,5 +16,7 @@ class Alert(BaseModel):
     reason: str
     # The same reasons one by one, most important first, see src/models/explain.py.
     reasons: list[dict[str, Any]] = Field(default_factory=list)
+    # What someone said about it later: True for a real problem, None if nobody has.
+    confirmed: bool | None = None
     drift_state: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] | None = None
