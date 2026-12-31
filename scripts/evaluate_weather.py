@@ -66,6 +66,10 @@ def collect(days: int) -> None:
     while t < end:
         files[f"war/{t:%Y%m%d_%H}.json"] = f"{ARCHIVE}/api/1/vtec/county_zone.json?valid={t:%Y-%m-%dT%H:%M:%SZ}"
         t += ARCHIVE_STEP
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    files["storms.json"] = (
+        f"{ARCHIVE}/api/1/vtec/sbw_interval.json?begints={start.strftime(form)}&endts={end.strftime(form)}"
+    )
     for name, url in files.items():
         path = DATA / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,6 +96,8 @@ def evaluate() -> dict[str, Any]:
     warnings = Warnings()
     for path in sorted((DATA / "war").glob("*.json")):
         warnings.add_archive(path.read_bytes())
+    # Most warnings of thunderstorms and tornadoes are too short for one look every two hours.
+    warnings.add_storms((DATA / "storms.json").read_bytes())
     readings = []
     for path in sorted((DATA / "obs").glob("*.csv")):
         readings += readings_before(path.read_text(encoding="utf-8"), stations)
