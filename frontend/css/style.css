@@ -128,6 +128,8 @@ figcaption span { color: var(--soft); }
 .list small { font-size: 14px; color: var(--soft); }
 .list time { font-size: 14px; color: var(--soft); font-variant-numeric: tabular-nums; }
 .list .none { padding: 40px 20px; color: var(--soft); text-align: center; }
+mark { background: none; color: var(--alarm-text); font-weight: 600; }
+.list mark { margin-right: 8px; }
 .sev { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
 .sev svg { width: 14px; height: 12px; fill: var(--usual); }
 .sev svg .on { fill: var(--alarm); }
