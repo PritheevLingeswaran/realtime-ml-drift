@@ -73,12 +73,16 @@ class CategoryField(_Part):
     default: Label | None = None
     # Also follow how many different ones each entity uses.
     count_different: bool = False
+    # Shown in bold next to an alert, unless it has the first of its values, such as "none".
+    highlight: bool = False
     examples: list[Label] | None = None
 
     @model_validator(mode="after")
     def _default_is_allowed(self) -> CategoryField:
         if self.values and self.default is not None and self.default not in self.values:
             raise ValueError("default must be one of values")
+        if self.highlight and not self.values:
+            raise ValueError("highlight needs values, and the first one means that there is nothing to show")
         return self
 
 

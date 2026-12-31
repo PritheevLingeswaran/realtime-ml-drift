@@ -18,12 +18,21 @@ events:
     page_size: {label: page size, plural: page sizes, unit: bytes, min: 0, decimals: 0, follow: []}
     edits_before: {label: edits ever made by this editor, plural: numbers of earlier edits, min: 0, decimals: 0, follow: []}
     account_age: {label: account age, plural: account ages, unit: days, min: 0, decimals: 0, follow: []}
+    words_added: {label: number of new words, plural: numbers of new words, min: 0, decimals: 0, follow: []}
+    words_removed: {label: number of removed words, plural: numbers of removed words, min: 0, decimals: 0, follow: []}
+    sources_added: {label: number of new sources, plural: numbers of new sources, min: 0, decimals: 0, follow: []}
+    sources_removed: {label: number of removed sources, plural: numbers of removed sources, min: 0, decimals: 0, follow: []}
   categories:
     editor_type: {label: kind of editor, plural: kinds of editors, values: [registered, temporary]}
     summary: {label: edit summary, plural: kinds of edit summaries, values: [none, section only, written]}
     kind: {label: kind of edit, plural: kinds of edits, values: [change, minor change, undoes others]}
+    text: {label: what changed, plural: kinds of text changes, values: [no text changed, wording changed, new text with a source, new text without a source, text removed, source removed]}
+    # From the filters of Wikipedia, which read the changed text.
+    warning: {label: warning sign, plural: warning signs, highlight: true, values: [none, possible vandalism, text removed without a reason, sources removed, personal data changed, claim about a living person without a source, weak source, promotion or opinion, asked for a source while writing, copied text]}
   ids:
     page: {label: page, plural: pages}
+  # With one day to learn from, the model would only remember when there were many bad edits yesterday.
+  use_hour: false
 
 feature_engineering:
   window_seconds: 3600

@@ -19,7 +19,7 @@ events:
     visibility: {label: visibility, plural: visibilities, unit: km, min: 0, decimals: 1, typical: 10, follow: [mean, change]}
     pressure: {label: air pressure, plural: air pressures, unit: hPa, min: 0, decimals: 0, typical: 1015, follow: [mean, std, change]}
   categories:
-    weather: {label: weather, plural: kinds of weather, values: [nothing special, rain, snow, freezing rain, thunderstorm, fog, dust or smoke]}
+    weather: {label: weather, plural: kinds of weather, highlight: true, values: [nothing special, rain, snow, freezing rain, thunderstorm, fog, dust or smoke]}
   ids: {}
   # Stations are in all time zones. With one day to learn from, the model would only remember when it
   # was foggy yesterday.

@@ -11,7 +11,7 @@ PYTHONPATH=. python scripts/evaluate_public_data.py retail --inject
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --unknown-kinds
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --reported 0.4
 PYTHONPATH=. python scripts/evaluate_real_fraud.py
-PYTHONPATH=. python scripts/evaluate_wikipedia.py     # collects 36 hours of edits first
+PYTHONPATH=. python scripts/evaluate_wikipedia.py     # collects 36 hours of edits first, about 13 GB
 PYTHONPATH=. python scripts/evaluate_weather.py --days 9     # collects past days first
 ```
 
@@ -162,27 +162,40 @@ Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. The 
 
 ## Live edits of Wikipedia
 
-Which edits of English Wikipedia will be undone? The data is the public stream that `configs/live_wikipedia.yaml`
-also follows live. The models learned from 24 hours (29 December 2026, 80,940 edits), using only what was known at
-the end of them: 2,543 of the edits had been undone by then. They were tested once on the next nine hours, 30,761
-edits, of which 798 (2.6%) were undone by someone else later. Model settings are those chosen for payments.
+Which edits of English Wikipedia will be undone? The data is the public streams that `configs/live_wikipedia.yaml`
+also follows live. The models learned from 24 hours (30 December 2026, 3:00 to 3:00, 86,730 edits), using only
+what was known at the end of them: 3,352 of the edits had been undone by then. They were tested on the next ten hours,
+36,997 edits, of which 1,142 (3.1%) were undone by someone else later. Inputs were chosen on 29 and 30 December.
+Model settings are those chosen for payments.
 
-| | Anomaly model | Newest editors first | Learned model |
-| --- | --- | --- | --- |
-| Average precision | 0.02 | 0.17 | **0.30** |
-| Flagging 1%: precision | 2% | 27% | **46%** |
-| Flagging 1%: recall | 1% | 10% | **18%** |
-| Flagging 5%: precision | 0.4% | 19% | **23%** |
-| Flagging 5%: recall | 1% | 37% | **45%** |
+| | Anomaly model | Newest editors first | Wikipedia's own risk score | Learned, without the text | Learned model |
+| --- | --- | --- | --- | --- | --- |
+| Average precision | 0.02 | 0.20 | 0.25 | 0.35 | **0.41** |
+| Flagging 1%: precision | 3% | 28% | 35% | 50% | **66%** |
+| Flagging 1%: recall | 1% | 9% | 11% | 16% | **21%** |
+| Flagging 5%: precision | 1% | 24% | 27% | 30% | **30%** |
+| Flagging 5%: recall | 1% | 39% | 43% | 48% | **49%** |
 
+- **Knowing what happened to the text helps.** The last two columns differ only in that: words, sentences and sources added
+  or removed, and the warning signs of Wikipedia's own filters.
+  The gain at 1% is 5 to 24 points, depending on which editors happen to be there (95% range).
+- **A few people weigh a lot.** Some had dozens of edits undone at once. If each editor counts only once, the precision
+  is 43% instead of 66%, 38% without the text and 17% for the newest editors first. During the ten hours
+  it went from 100% down to 35%.
+- **A warning sign alone is not enough.** 23% of the edits with any sign were undone, and they were 12% of all undone edits.
+- **Wikipedia's own score** ([language-agnostic revert risk](https://meta.wikimedia.org/wiki/Machine_learning_models/Production/Language-agnostic_revert_risk))
+  has a harder task: one model for all languages, not trained on the day before. It is compared on the 36,611 edits
+  that it rates; the learned model has the same figures there. The service does not use it.
 - **Unusual does not mean bad.** The most unusual editors make hundreds of tidy edits an hour. The anomaly model
   flags them, and does worse than guessing.
-- **A simple rule comes far.** Editors with few edits are undone more often. The learned model is clearly better,
-  but most of what it uses is the experience of the editor.
-- **It does not read the text.** That is where most bad edits would show, so more than half are missed.
-- Undone is not the same as bad: editors also disagree. And some edits will be undone after the test ended.
-- One day of learning and nine hours of testing say nothing about other days. The stream reaches back a few
-  days only, so others can repeat the test but not on the same edits.
+- **It does not check facts**, and undone is not the same as bad: editors also disagree. Most undone edits are still missed.
+- The tag `mw-reverted` says that an edit was undone. It is never used, and neither is any tag that came more than 20 seconds
+  after the edit. That someone wrote on a phone is left out too: it is no reason to suspect anyone. The
+  hour of the day too, because after one day the model would only remember when there were many bad edits.
+- The test was run three times. The first run used only half of the edits, by mistake. In the second, the hour was still
+  an input, and the precision was 64%.
+- One day of learning and ten hours of testing say nothing about other days. The streams reach back a week, so
+  others can repeat the test but not on the same edits.
 
 The drift checks were on nearly all the time, because a single busy editor can make a third of all edits. They
 are off for this use case.

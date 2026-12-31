@@ -43,18 +43,26 @@ It needs internet access and no account. Open http://localhost:8000.
 PYTHONPATH=. python scripts/run_all.py --config configs/live_wikipedia.yaml
 ```
 
-This follows English Wikipedia while people edit it, about 40 edits a minute, usually one or two seconds
+This follows English Wikipedia while people edit it, about 60 edits a minute, usually about 20 seconds
 after they happened. It needs internet access and no account. Open http://localhost:8000.
 
-1. It starts six hours in the past and catches up in about three minutes, so that there is something to learn from.
+1. It starts six hours in the past and catches up in about five minutes, so that there is something to learn from.
 2. When an editor undoes an edit, the stream says so, and the service notes the edit as a problem. Nobody has
    to click anything. After catching up there are usually a few hundred of them.
-3. Press **Train on reports**, wait until both models have scored 500 edits (a quarter of an hour), and press
+3. Press **Train on reports**, wait until both models have scored 500 edits (about ten minutes), and press
    **Use version 2**. From then on it flags edits that are likely to be undone.
 4. Every alert has a link to the edit, so you can judge for yourself.
 
 ![Flagged Wikipedia edits with the reasons](images/wikipedia.png)
 
+- **It uses a lot of data: almost 2 GB at the start, and about 300 MB per hour after that.** The streams contain all
+  languages, and the service has to pick out the English ones. With less history it starts faster but learns less:
+  `streaming.wikipedia.history_hours`.
+- **It does not check facts.** It sees how many words, sentences and sources were added or removed, and the warning signs of
+  Wikipedia's own filters, which read the text: possible vandalism, sources removed, a claim about a living person
+  without a source, and others. A flagged edit needs a look. It is not proven to be false.
+- **More history helps.** In a trial, about 60% of the flagged edits were undone after learning from a day, and about 50% after
+  learning from six hours. If it keeps running, train again the next day.
 - **Undone is not the same as bad.** Editors also disagree, and good edits get undone.
 - Editors are shown as a short code and not by name. The link does lead to the public page with their name.
 - If you read a lot or run it for long, Wikimedia asks for a contact: set `streaming.wikipedia.user_agent`.
@@ -110,6 +118,9 @@ after they happened. It needs internet access and no account. Open http://localh
 - **`follow`** chooses what is followed for a number: `sum`, `mean`, `std` (variation) and `change` (distance
   from the entity's own average). Use `[mean, std, change]` for sensors: a total of temperatures means
   nothing, and no two machines run alike.
+- **`highlight: true`** on a category shows its value in red next to an alert, unless it is the first of `values`. Good for
+  warning signs.
+- **`use_hour: false`** keeps the hour of the day from the learned model. Use it if there is only a day or two to learn from.
 - **`window_seconds`** in the same file under `feature_engineering` is how far back the service looks per
   entity. Choose it so that a normal entity has several events in it.
 - **Quote `"on"`, `"off"`, `"yes"`, `"no"` and the country `"NO"`** in YAML. Without quotes they become true and false.

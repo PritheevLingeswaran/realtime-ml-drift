@@ -37,6 +37,14 @@
 - Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
+### What happened to the text of Wikipedia edits
+- Edits now say how many words and sources were added or removed, and which warning signs the filters of Wikipedia
+  saw. In a test on new edits, 66% of the flagged ones were undone, compared with 50% without this.
+- Edits are scored about 20 seconds after they were made, because the warning signs arrive a little later. The new
+  streams are larger: almost 2 GB at the start and about 300 MB per hour.
+- The dashboard shows warning signs in red, and for stations the kind of weather (`highlight` in the use case).
+- `scripts/evaluate_wikipedia.py` also compares with the risk score of the Wikimedia Foundation.
+
 ### Live weather, and a smaller project
 - Remove what nothing used: 90 MB of old benchmark logs, the `evaluation` and `experiments` folders, six scripts of
   an older benchmark, four config files, outdated reports, and `python -m src` (use `scripts/run_all.py`).

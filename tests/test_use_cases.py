@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from src.api.app import create_app
 from src.schemas.event_schema import Event
-from src.schemas.use_case import UseCase
+from src.schemas.use_case import CategoryField, UseCase
 from src.streaming.runner import ServiceState, _build_source, build_state, process_events_batch
 from src.streaming.state_store import build_snapshot_payload, restore_snapshot_payload
 from src.utils.config import load_config, load_yaml
@@ -200,3 +200,14 @@ def test_the_example_in_the_documentation_works(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setenv("USE_CASE", str(own))
     with TestClient(create_app(_config(tmp_path))) as client:
         assert client.post("/score", json=json.loads(event[1])).json()["status"] == "warming_up"
+
+
+def test_a_highlight_needs_a_value_for_nothing() -> None:
+    field = {"label": "warning sign", "plural": "warning signs", "highlight": True}
+    with pytest.raises(ValueError, match="highlight needs values"):
+        CategoryField.model_validate(field)
+    assert CategoryField.model_validate({**field, "values": ["none", "possible vandalism"]}).highlight
+    # The first value is the one that is not shown.
+    for name, category, nothing in (("wikipedia", "warning", "none"), ("weather", "weather", "nothing special")):
+        shown = _case(name).categories[category]
+        assert shown.highlight and shown.values is not None and shown.values[0] == nothing

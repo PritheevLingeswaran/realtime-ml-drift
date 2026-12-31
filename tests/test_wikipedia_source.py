@@ -19,7 +19,7 @@ from src.utils.config_schema import ConfigError
 CASE = UseCase.model_validate(load_yaml("configs/use_cases/wikipedia.yaml")["events"])
 
 
-def _change(revision: int, page: int = 1, user: str = "Ann", undoes: tuple[int, int] | None = None, **more: Any) -> dict:
+def _change(revision: int, page: int = 1, user: str = "Ann", undoes: int | None = None, **more: Any) -> dict:
     dt = f"2026-12-30T12:{revision % 60:02d}:00Z"
     performer: dict[str, Any] = {
         "user_text": user, "user_id": 7, "edit_count": 120, "is_bot": False, "is_temp": False,
@@ -34,8 +34,7 @@ def _change(revision: int, page: int = 1, user: str = "Ann", undoes: tuple[int, 
         "prior_state": {"revision": {"rev_size": 1000}},
     }  # fmt: skip
     if undoes:
-        oldest, newest = undoes
-        change["revision"]["revert"] = {"rev_reverted_oldest_id": oldest, "rev_reverted_newest_id": newest}
+        change["revision"]["revert"] = {"rev_original_id": undoes, "method": "undo", "is_exact": True}
     for key, value in more.items():
         part, name = key.split("__")
         change[part][name] = value
@@ -55,7 +54,7 @@ def test_an_edit_becomes_an_event_of_the_use_case() -> None:
         return wiki.to_fields(_change(10, **more))[name]  # type: ignore[index]
 
     assert one("summary") == "none" and one("summary", revision__comment="/* History */") == "section only"
-    assert one("kind", undoes=(1, 2)) == "undoes others" and one("kind", revision__is_minor_edit=True) == "minor change"
+    assert one("kind", undoes=2) == "undoes others" and one("kind", revision__is_minor_edit=True) == "minor change"
     new = {"performer__is_temp": True, "performer__edit_count": None}
     assert (one("editor_type", **new), one("edits_before", **new), one("account_age", **new)) == ("temporary", 0, 0.0)
     assert one("account_age", performer__registration_dt=None) > 5000  # From before Wikipedia noted it.
@@ -75,11 +74,13 @@ def test_undone_edits_are_found() -> None:
     undone = wiki.UndoneEdits()
     for change in (_change(10, user="Bob"), _change(11, user="Bob"), _change(12, page=2, user="Bob"), _change(13)):
         undone.remember(change)
-    # Both edits of Bob on this page. Not the one on another page, nor a later one, nor Ann's own.
-    assert undone.undone_by(_change(14, undoes=(10, 13))) == ["10", "11"]
+    # The page is again as it was in revision 9: both edits of Bob on this page are gone. Not the one on
+    # another page, nor Ann's own.
+    assert undone.undone_by(_change(14, undoes=9)) == ["10", "11"]
+    assert undone.undone_by(_change(14, undoes=10)) == ["11"]
     # Bots undo edits too, although their own edits are not scored.
-    assert undone.undone_by(_change(15, user="Bot", undoes=(13, 13), performer__is_bot=True)) == ["13"]
-    assert undone.undone_by(_change(16)) == [] == undone.undone_by(_change(17, undoes=(1, 2)))
+    assert undone.undone_by(_change(15, user="Bot", undoes=11, performer__is_bot=True)) == ["13"]
+    assert undone.undone_by(_change(16)) == [] == undone.undone_by(_change(17, undoes=16))
 
 
 def test_memory_of_edits_is_limited(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -87,8 +88,8 @@ def test_memory_of_edits_is_limited(monkeypatch: pytest.MonkeyPatch) -> None:
     undone = wiki.UndoneEdits()
     for i in range(10, 16):
         undone.remember(_change(i, page=i % 2, user="Bob"))
-    assert undone.undone_by(_change(20, page=0, undoes=(0, 99))) == ["14"]
-    assert undone.undone_by(_change(20, page=1, undoes=(0, 99))) == ["13", "15"]
+    assert undone.undone_by(_change(20, page=0, undoes=1)) == ["14"]
+    assert undone.undone_by(_change(20, page=1, undoes=1)) == ["13", "15"]
     assert len(undone._seen) == 3 and set(undone._by_page) == {0, 1}
 
 
@@ -124,9 +125,12 @@ def test_the_stream_survives_interruptions_and_nonsense(monkeypatch: pytest.Monk
         ConnectionResetError(),
         _Response([_line(_change(11))]),
     ]
+    monkeypatch.setattr(wiki, "MAX_WAIT_S", 0.0)
     since: list[str] = []
 
-    def open_stream(moment: str) -> Any:
+    def open_stream(stream: str, moment: str) -> Any:
+        if stream == wiki.TAGS:
+            return _Response([])
         since.append(moment)
         answer = answers.pop(0)
         if isinstance(answer, Exception):
@@ -138,7 +142,7 @@ def test_the_stream_survives_interruptions_and_nonsense(monkeypatch: pytest.Monk
 
     async def two() -> list[str]:
         source = wiki.WikipediaSource(wiki.WikipediaConfig(), CASE.event_model(), report, open_stream)
-        source._last = wiki.datetime.fromisoformat("2026-12-30T06:00:00Z")
+        source._last[wiki.EDITS] = wiki.datetime.fromisoformat("2026-12-30T06:00:00Z")
         stream = source.stream()
         ids = [(await anext(stream)).event_id for _ in range(2)]
         await stream.aclose()
@@ -147,7 +151,7 @@ def test_the_stream_survives_interruptions_and_nonsense(monkeypatch: pytest.Monk
     assert asyncio.run(two()) == ["10", "11"]
     # It goes on where it stopped, and a test message from the future does not change that.
     assert since == ["2026-12-30T06:00:00Z", "2026-12-30T12:12:00Z", "2026-12-30T12:12:00Z"]
-    assert waits[:2] == [1.0, 2.0]
+    assert {1.0, 2.0} <= set(waits)
 
 
 def test_reports_are_repeated_until_the_edit_is_known(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -189,3 +193,92 @@ def test_a_link_must_be_safe() -> None:
     for link in ("javascript:alert({event_id})", "http://x.org/{event_id}", "https://x.org/", "https://x.org/{ts}{event_id}"):
         with pytest.raises(ValueError, match="link"):
             UseCase.model_validate({**events, "link": link})
+
+
+def _tags(revision: int, *names: str, seconds: int = 2, **more: Any) -> dict:
+    """The message that an edit got tags, some seconds after it was saved."""
+    edit = _change(revision)
+    late = wiki.datetime.fromisoformat(edit["dt"]) + wiki.timedelta(seconds=seconds)
+    tags = [{"tag_name": name, "tag_id": 1} for name in names]
+    return {**edit, "meta": {**edit["meta"], "dt": late.strftime("%Y-%m-%dT%H:%M:%SZ")}, "tags": tags, **more}
+
+
+def _delta(**counts: dict[str, int]) -> dict:
+    return {"revision": {"rendering": {"features": {"counts": counts}}}}
+
+
+@pytest.mark.parametrize(
+    ("counts", "text"),
+    [
+        ({"sentence": {"inserted": 1}, "word": {"inserted": 9}}, "new text without a source"),
+        ({"sentence": {"inserted": 1}, "reference": {"inserted": 1}}, "new text with a source"),
+        ({"reference": {"removed": 2, "inserted": 1}, "sentence": {"inserted": 1}}, "source removed"),
+        ({"sentence": {"removed": 3}}, "text removed"),
+        ({"word": {"modified": 1}}, "wording changed"),
+        ({"category": {"inserted": 1}}, "no text changed"),
+        ({}, "no text changed"),
+    ],
+)
+def test_what_happened_to_the_text(counts: dict, text: str) -> None:
+    fields = wiki.to_fields({**_change(10), "delta": _delta(**counts)})
+    assert fields is not None and fields["text"] == text
+    assert CASE.event_model()(**fields).model_dump()["words_added"] == counts.get("word", {}).get("inserted", 0)
+
+
+def test_the_most_serious_warning_counts() -> None:
+    tags = {"mobile web edit", "references removed", "possible vandalism", "visualeditor"}
+    fields = wiki.to_fields(_change(10), tags)
+    assert fields is not None and fields["warning"] == "possible vandalism"
+    fields = wiki.to_fields(_change(10), {"wikieditor"})
+    assert fields is not None and fields["warning"] == "none"
+    # Every name must be allowed in the use case.
+    assert {*wiki.WARNINGS.values(), "none"} == set(CASE.categories["warning"].values or [])
+
+
+def test_the_answer_is_never_an_input() -> None:
+    # This tag says that the edit was undone, which is what the model has to find out.
+    assert not any("revert" in tag or "undo" in tag for tag in wiki.WARNINGS)
+    tags = wiki.Tags()
+    tags.add(_tags(10, "possible vandalism", seconds=2))
+    tags.add(_tags(10, "references removed", seconds=int(wiki.TAGS_WITHIN_S) + 5))  # Too late to know it.
+    assert tags.take(10) == {"possible vandalism"} and tags.take(10) == set()
+
+
+def test_old_edits_that_are_sent_again_are_left_out() -> None:
+    old = _change(10)
+    old["revision"]["rev_dt"] = "2004-10-25T06:09:25Z"
+    assert wiki.to_fields(old) is None
+
+
+def _run(edits: list[bytes], tags: list[bytes], n: int) -> list[Any]:
+    async def report(labels: dict[str, bool]) -> list[str]:
+        return []
+
+    async def take() -> list[Any]:
+        served = {wiki.EDITS: _Response(edits), wiki.TAGS: _Response(tags)}
+        source = wiki.WikipediaSource(
+            wiki.WikipediaConfig(), CASE.event_model(), report, lambda stream, _: served.pop(stream, _Response([]))
+        )
+        stream = source.stream()
+        events = [await asyncio.wait_for(anext(stream), 10) for _ in range(n)]
+        await stream.aclose()
+        return events
+
+    return asyncio.run(take())
+
+
+def test_edits_wait_for_their_warning_signs(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda _: real_sleep(0.001))
+    # The last tag shows that everything about the edits before it has been read.
+    tags = [_line(_tags(10, "possible vandalism")), _line(_tags(12, "wikieditor"))]
+    [first, second] = _run([_line(_change(10)), _line(_change(11))], tags, 2)
+    assert (first.warning, second.warning) == ("possible vandalism", "none")
+
+
+def test_edits_do_not_wait_forever(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda _: real_sleep(0.001))
+    monkeypatch.setattr(wiki, "MAX_WAIT_S", 0.0)
+    [event] = _run([_line(_change(10))], [], 1)
+    assert event.warning == "none"
