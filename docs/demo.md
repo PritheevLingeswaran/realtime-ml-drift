@@ -28,21 +28,28 @@ the admin key (`change-me` in the demo).
 
 ## The public website
 
-https://realtime-ml-drift.vercel.app has no server, and shows the weather live anyway:
+https://realtime-ml-drift.vercel.app has no server, and is live anyway:
 
-1. Every hour, `.github/workflows/live.yml` runs `scripts/publish_live.py`. It scores the last 24 hours, trains the model on
-   official warnings, and packs the model and the averages of each station into one file on the branch `live-data`.
-2. The page (`frontend/js/live.js`) loads that file, about 0.4 MB, and the readings since then.
-3. About once a minute it fetches new readings and scores them in the browser. `tests/test_live_page.py` checks that the scores,
-   alerts and reasons are the same as those of the service.
+1. GitHub trains the models: the weather every hour (`.github/workflows/live.yml`), Wikipedia every three hours
+   (`live_wikipedia.yml`). `scripts/publish_live.py` and `publish_live_wikipedia.py` score the last day, learn from official
+   warnings and undone edits, and pack the model into one file, on the branches `live-data` and `live-data-wikipedia`.
+2. The page loads that file (0.4 and 0.1 MB) and what has happened since then.
+3. About once a minute it fetches what is new and scores it in the browser (`frontend/js/live_*.js`). `tests/test_live_page.py`
+   checks that scores, alerts and reasons are the same as those of the service.
 
-- The newest readings come from aviationweather.gov, passed on by Vercel (`frontend/vercel.json`). If that fails, the page uses
-  the archive of Iowa State University, which is some minutes behind. If the model is missing or older than 12 hours,
-  it plays the recording.
-- The threshold and the drift score are those of the last hourly run. Averages can go back an hour or two more than a day.
-- GitHub can start the hourly run late, and stops it after 60 days without activity in the repository. It then has to be
+If a source does not answer, or the model is missing or too old, the page plays the recording.
+
+- **Weather** comes from aviationweather.gov, passed on by Vercel (`frontend/vercel.json`), or else from the archive of Iowa State
+  University, which is some minutes behind. Averages can go back an hour or two more than a day.
+- **Wikipedia** comes from its [list of recent changes](https://www.mediawiki.org/wiki/API:RecentChanges). That is about 0.03 MB per
+  minute instead of 5, but it does not say how many words and sources changed. So the model of the page is a smaller one: in the
+  tests on two days, 39% and 40% of the flagged edits were undone, compared with 51% and 42% for the full one. Wikipedia limits
+  how much one address may ask, so the page can fall back to the recording in a large office.
+- The edits of the last day are kept in the cache of GitHub Actions, without names. The published files name no edit and no editor.
+- The threshold and the drift score are those of the last training.
+- GitHub can start scheduled runs late, and stops them after 60 days without activity in the repository. They then have to be
   switched on again under Actions.
-- `live-data` holds a single commit that is replaced every time.
+- Each `live-data` branch holds a single commit that is replaced every time.
 
 A copy without a service, such as the one on Vercel, plays recordings of the weather and of Wikipedia (`frontend/demo`) if there is nothing live
 and says so. To record them again: `PYTHONPATH=. python scripts/record_demo.py`.
