@@ -514,7 +514,7 @@ function showUseCase() {
     field(words.entity, input('entity_id', `${words.entity} 001`)),
     ...Object.entries(useCase.numbers).map(([name, n]) => {
       const number = h('input', { id: `try_${name}`, name, type: 'number', step: 'any', required: true });
-      Object.assign(number, { min: n.min, max: n.max, value: Math.max(n.min, 10) });
+      Object.assign(number, { min: n.min, max: n.max, value: n.typical ?? Math.max(n.min, 10) });
       return field(n.unit ? `${n.label} (${n.unit})` : n.label, number);
     }),
     ...Object.entries(useCase.categories).map(([name, c]) => field(c.label, c.values ? choice(name, c.values, c.default) : input(name, 'test'))),
