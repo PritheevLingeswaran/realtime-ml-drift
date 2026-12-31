@@ -59,6 +59,12 @@ class ShadowModel:
             shadow_scores = [s for s, _ in self.shadow.score_batch(rows)]
             self._pairs.extend(zip(event_ids, live_scores, shadow_scores, strict=True))
 
+    def continue_after(self, version: int) -> None:
+        """Do not use version numbers again that saved events already carry."""
+        self._last_version = max(self._last_version, version)
+        if version and not self.live.ready:  # Not trained yet, so it is a new model.
+            self.live_version = self._last_version = version + 1
+
     def training_data(self) -> np.ndarray:
         if len(self._recent) < self.cfg.train_events:
             raise ModelActionError(
