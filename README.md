@@ -12,7 +12,7 @@ edits of Wikipedia**.
 
 ![The dashboard watching weather stations, then Wikipedia](docs/images/dashboard.gif)
 
-*Recordings of the service with real data, sped up. [Open them in your browser](https://realtime-ml-drift.vercel.app).*
+*Recordings of the service with real data, sped up. **[Watch the weather live in your browser](https://realtime-ml-drift.vercel.app)**.*
 
 ## The Project in Two Minutes
 
@@ -96,7 +96,9 @@ flowchart LR
 
 **Is this really live?**
 Yes. Weather readings are fetched every minute. Wikipedia edits are scored about 20 seconds after they were made, and
-there every alert links to the edit. The public website plays recordings, because it has no server behind it.
+there every alert links to the edit. The [public website](https://realtime-ml-drift.vercel.app) shows the weather live too, without a
+server: GitHub trains the model every hour, and your browser fetches and scores the new readings. Wikipedia is a recording there.
+
 
 **Does it predict the weather?**
 No. It notices dangerous or unusual weather as it happens. Forecasting needs satellites, physics and huge computers.
@@ -155,6 +157,7 @@ millisecond.
 - **The weather test covers eight days in one December.** Heat, hurricanes and tornadoes hardly occur in it.
 - **It does not check facts.** It finds Wikipedia edits that need a look. Whether they are true, a person has to decide.
   And undone is not always bad.
+- **The public website only works while someone looks at it.** Nothing watches the weather when no page is open.
 - **One instance per stream.** A restart is a short outage.
 
 ## Speed
