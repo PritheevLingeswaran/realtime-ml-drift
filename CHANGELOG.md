@@ -38,8 +38,8 @@
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
 ### Live public website
-- https://realtime-ml-drift.vercel.app shows the weather live, without a server. GitHub trains the model every hour, and the
-  browser fetches and scores new readings about once a minute. See [the demo page](docs/demo.md#the-public-website).
+- https://realtime-ml-drift.vercel.app shows the weather and Wikipedia live, without a server. GitHub trains the models every
+  few hours, and the browser fetches and scores what is new about once a minute. See [the demo page](docs/demo.md#the-public-website).
 - Values between -0.5 and 0 no longer read "-0".
 
 ### What happened to the text of Wikipedia edits
