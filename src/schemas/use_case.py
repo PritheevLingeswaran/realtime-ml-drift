@@ -1,6 +1,6 @@
 """What one event is: its fields, and the words for it. Read from configs/use_cases.
 
-The service itself knows nothing about payments, logins or machines. Features, models, drift checks,
+The service itself knows nothing about weather, Wikipedia or payments. Features, models, drift checks,
 alert reasons and the dashboard are all built from this description.
 """
 
@@ -86,7 +86,7 @@ class IdField(_Part):
     example_count: Annotated[int, Field(gt=0)] | None = None
 
 
-_TAKEN = {"event_id", "ts", "entity_id", "drift_tag", "hour", "count", "time_since_last", "rate_per_min"}
+_TAKEN = {"event_id", "ts", "entity_id", "learn", "drift_tag", "hour", "count", "time_since_last", "rate_per_min"}
 
 
 class UseCase(_Part):
@@ -96,6 +96,9 @@ class UseCase(_Part):
     numbers: dict[FieldName, NumberField] = {}
     categories: dict[FieldName, CategoryField] = {}
     ids: dict[FieldName, IdField] = {}
+    # Whether the learned model may use the hour of the day (UTC). Useful if problems follow the clock.
+    # Not if events come from all time zones, or if there is only a day or two to learn from.
+    use_hour: bool = True
 
     @model_validator(mode="after")
     def _names_are_clear(self) -> UseCase:
