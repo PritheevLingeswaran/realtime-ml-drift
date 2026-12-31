@@ -198,6 +198,8 @@ warning signs were added after seeing Thursday. Model settings are those chosen 
   compared on those that it does. The service does not use it.
 - **Unusual does not mean bad.** The most unusual editors make hundreds of tidy edits an hour. The anomaly model
   flags them, and does hardly better than guessing, or worse.
+- **The public website uses a smaller model**, without the number of words and sources and without what happened to the text.
+  Flagging 1%, its precision is 39% on Thursday and 40% on Sunday.
 - **It does not check facts**, and undone is not the same as bad: editors also disagree. Most undone edits are still missed.
 - The tag `mw-reverted` says that an edit was undone. It is never used, and neither is any tag that came more than 20 seconds
   after the edit. That someone wrote on a phone is left out too: it is no reason to suspect anyone. The
