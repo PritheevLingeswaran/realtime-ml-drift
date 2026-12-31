@@ -39,10 +39,14 @@
 
 ### What happened to the text of Wikipedia edits
 - Edits now say how many words and sources were added or removed, and which warning signs the filters of Wikipedia
-  saw. In a test on new edits, 66% of the flagged ones were undone, compared with 50% without this.
+  saw. In tests on two days, 51% and 42% of the flagged ones were undone, compared with 40% and 36% without this.
 - Edits are scored about 20 seconds after they were made, because the warning signs arrive a little later. The new
   streams are larger: almost 2 GB at the start and about 300 MB per hour.
 - The dashboard shows warning signs in red, and for stations the kind of weather (`highlight` in the use case).
+- Fix: one odd message stopped the Wikipedia stream, which then downloaded six hours again. So did every restart.
+- Fix: undone edits were missed if they arrived late, or if only an older edit was taken back.
+- Fix: undoing an own edit was called "undoes others". More warning signs are used, such as possible advertising.
+- Fix: the test counted edits that were undone before they were scored. The results are lower without them.
 - `scripts/evaluate_wikipedia.py` also compares with the risk score of the Wikimedia Foundation.
 
 ### Live weather, and a smaller project
