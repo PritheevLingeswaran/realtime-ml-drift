@@ -221,7 +221,7 @@ function severityMark(a) {
   return h('span', { className: 'sev' }, icon, capital(level(a)));
 }
 
-const mainReason = (a) => capital(a.reasons[0]?.text ?? a.reason);
+const mainReason = (a) => capital(a.reasons[0]?.text ?? a.reason.replaceAll('_', ' '));
 
 function matching() {
   const wanted = $('search').value.trim().toLowerCase();
@@ -277,8 +277,9 @@ function showDetail() {
   const facts = Object.entries(a.metadata ?? {}).filter(([, v]) => v !== 'unknown')
     .map(([k, v]) => `${useCase.categories[k]?.label ?? k}: ${String(v).replaceAll('_', ' ')}`);
   const answer = answerTo(a);
-  const answering = answer === undefined
-    ? [
+  const answering = answer === undefined && a.learn === false
+    ? [h('p', {}, `This service does not find out whether this was a real problem, so no model learns from it.`)]
+    : answer === undefined ? [
       h('p', {}, 'Was this a real problem? Your answer teaches the next model.'),
       h('button', { className: 'solid', 'data-answer': 'true' }, words.confirm),
       h('button', { className: 'quiet', 'data-answer': 'false' }, words.deny),
@@ -290,12 +291,18 @@ function showDetail() {
       h('span', {}, when(a.ts)), h('span', {}, `score ${a.score.toFixed(3)}, flagged above ${a.threshold.toFixed(3)}`)),
     a.reasons.length
       ? h('ul', { className: 'reasons' }, ...a.reasons.map(reasonItem))
-      : h('p', { className: 'lead' }, 'No single value stands out. The combination is unusual.'),
+      : h('p', { className: 'lead' }, a.entity_id === 'system' ? `${mainReason(a)}.` : 'No single value stands out. The combination is unusual.'),
     link(a),
     h('div', { className: 'answer' }, ...answering));
 }
 
 function takeAlerts(fresh) {
+  // Someone, or the stream itself, may have answered the alert that is open.
+  const open = fresh.find((a) => a.event_id === selected?.event_id);
+  if (open && open.confirmed !== selected.confirmed) {
+    selected = open;
+    showDetail();
+  }
   // The list does not move while someone is reading or using it.
   const known = new Set(alerts.map((a) => a.event_id));
   const added = fresh.filter((a) => !known.has(a.event_id)).length;
@@ -652,7 +659,8 @@ function listen() {
   document.querySelector('.table-view').addEventListener('toggle', showTable);
   $('try').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const event = { event_id: `test_${crypto.randomUUID?.() ?? Date.now()}`, ts: Date.now() / 1000 };
+    // Just a test, so no model should learn from it.
+    const event = { event_id: `test_${crypto.randomUUID?.() ?? Date.now()}`, ts: Date.now() / 1000, learn: false };
     for (const [name, value] of new FormData(e.target)) event[name] = name in useCase.numbers ? Number(value) : value;
     try {
       const r = await source.score(event);
