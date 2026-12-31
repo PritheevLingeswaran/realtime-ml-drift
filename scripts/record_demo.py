@@ -45,7 +45,7 @@ SECONDS_PER_FRAME = 2
 FRAMES = 80
 TRAIN_AT, PROMOTE_AT = 6, 28
 INTRO = "You are watching a recording of the real service, sped up and repeated. "
-ALERT_FIELDS = ("event_id", "ts", "entity_id", "score", "threshold", "severity", "reason", "reasons", "metadata")
+ALERT_FIELDS = ("event_id", "ts", "entity_id", "score", "threshold", "severity", "reason", "reasons", "metadata", "learn")
 
 Labelled = tuple[BaseEvent, bool]
 
