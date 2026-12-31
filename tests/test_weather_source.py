@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+import random
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -12,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from src.drift.raw_inputs import RawInputDetector
 from src.schemas.use_case import UseCase
 from src.streaming import weather_source as weather
 from src.streaming.runner import _finalize_scored_event, build_state, save_feedback
@@ -148,10 +150,12 @@ def test_nothing_is_learned_without_news_about_warnings() -> None:
     assert event.learn is False
 
 
-def test_it_starts_in_the_past_and_goes_on_live_if_that_fails() -> None:
+def test_it_starts_in_the_past_and_goes_on_live_if_that_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     now = time.time()
     minute = datetime.fromtimestamp(now - 7200, UTC).strftime("%Y-%m-%d %H:%M")
     archive = f"station,valid,tmpf,dwpf,sknt,gust,vsby,alti,wxcodes\nORD,{minute},68,50,10,,10,30,\n".encode()
+
+    monkeypatch.setattr(weather, "HISTORY_RETRIES_S", ())
 
     def run(history: bytes | Exception) -> list[str]:
         def fetch(url: str) -> bytes:
@@ -191,6 +195,8 @@ def test_events_nobody_can_judge_are_not_remembered() -> None:
     assert [f["event_id"] for f in found] == ["KORD-1000"] and unknown == ["KORD-1001"]
     # The alert shows that there was an official warning.
     assert {a.event_id: a.confirmed for a in state.alerts.list()} == {"KORD-1000": True, "KORD-1001": None}
+    # The dashboard only asks about the first one, because an answer about the other could not be saved.
+    assert {a.event_id: a.learn for a in state.alerts.list()} == {"KORD-1000": True, "KORD-1001": False}
 
 
 def test_the_hour_is_not_a_reason_for_danger() -> None:
@@ -208,7 +214,9 @@ def test_a_long_history_does_not_lose_reports(monkeypatch: pytest.MonkeyPatch) -
     def fetch(url: str) -> bytes:
         if "asos.py" in url:
             return "\n".join(["station,valid,tmpf,dwpf,sknt,gust,vsby,alti,wxcodes", *lines]).encode()
-        return json.dumps({"data": [warning]} if "vtec" in url else {"features": []}).encode()
+        if "county_zone" in url:
+            return json.dumps({"data": [warning]}).encode()
+        return b'{"data": []}' if "vtec" in url else b'{"features": []}'
 
     scored: list[str] = []
     saved: set[str] = set()
@@ -264,3 +272,121 @@ def test_live_streams_count_unreported_alerts_as_wrong(live: str) -> None:
     state = build_state(f"configs/live_{live}.yaml", allow_restore=False)
     assert state.feedback.cfg.problems_report_themselves is True
     assert build_state("configs/demo.yaml", allow_restore=False).feedback.cfg.problems_report_themselves is False
+
+
+@pytest.mark.parametrize("broken", ["no header", "cut off", "damaged", "not packed", "impossible dew point"])
+def test_a_broken_file_neither_stops_nor_freezes_the_stream(broken: str) -> None:
+    good = _live_file(("VOMM", time.time() - 60, "30", "5"))
+    first = {
+        "no header": gzip.compress(b"Under maintenance"),
+        "cut off": good[:-20],
+        "damaged": good[:15] + b"\xff\xff\xff" + good[18:],
+        "not packed": b"<html>",
+        "impossible dew point": gzip.compress(
+            gzip.decompress(_live_file(("KORD", time.time() - 60, "5", "10"))).replace(b",5,10,", b",5,-245,")
+        ),
+    }[broken]
+    files = [first, good]
+
+    def fetch(url: str) -> bytes:
+        if url == weather.WARNINGS_NOW:
+            return b'{"features": []}'
+        return files.pop(0) if len(files) > 1 else files[0]
+
+    [event] = asyncio.run(_take(_source(fetch, 0, _Reports()), 1))
+    assert event.event_id.startswith("VOMM")
+
+
+def test_impossible_dew_points_are_left_out() -> None:
+    for wrong in (-245.0, -243.04, 99.0, float("nan")):
+        assert weather.to_fields(CALM._replace(dew_point_c=wrong), STATIONS["KORD"], learn=True) is None
+
+
+def test_a_wrong_clock_does_not_silence_a_station() -> None:
+    source = _source(lambda url: b"", 0, _Reports())
+    now = time.time()
+    assert source.events([CALM._replace(ts=now + 20 * 86400)]) == []
+    assert len(source.events([CALM._replace(ts=now)])) == 1
+
+
+@pytest.mark.parametrize("content", [b"<html>", b'{"features": [{}]}', b"{}"])
+def test_broken_news_about_warnings_do_not_end_them(content: bytes) -> None:
+    now = time.time()
+    w = Warnings()
+    w.add("ILZ104", now - 100, now + 1000)
+    with pytest.raises((ValueError, KeyError)):
+        w.replace_active(content)
+    assert w.in_effect(["ILZ104"], now + 500)
+    # A warning without areas is of no use, and must not hide the others.
+    nowhere = _alert("High Wind Warning", now, now + 9) | {}
+    nowhere["properties"]["geocode"] = None
+    w.replace_active(json.dumps({"features": [nowhere, _alert("Blizzard Warning", now - 1, now + 1000)]}).encode())
+    assert w.in_effect(["ILZ104"], now + 500)
+
+
+def test_10_km_or_more_is_the_same_in_both_sources() -> None:
+    # The live file says 6 miles, and the archive 6.21.
+    for miles in (6.0, 6.21, 10.0, None):
+        fields = weather.to_fields(CALM._replace(visibility_miles=miles), STATIONS["KORD"], learn=True)
+        assert fields is not None and fields["visibility"] == 10.0
+    fields = weather.to_fields(CALM._replace(visibility_miles=0.5), STATIONS["KORD"], learn=True)
+    assert fields is not None and fields["visibility"] == 0.8
+
+
+def test_short_storm_warnings_in_the_past_are_found() -> None:
+    w = Warnings()
+    storm = {"ugclist": "ILC031, ILC043", "phenomena": "SV", "significance": "W"}
+    storm |= {"utc_issue": _iso(1000), "utc_expire": _iso(3700)}
+    w.add_storms(json.dumps({"data": [storm, storm | {"phenomena": "FL", "ugclist": "TXC001"}]}).encode())
+    assert w.in_effect(["ILC043"], 2000) and not w.in_effect(["ILC043"], 4000)
+    assert not w.in_effect(["TXC001"], 2000)
+
+
+def test_the_history_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(weather, "HISTORY_RETRIES_S", (0.0, 0.0))
+    minute = datetime.fromtimestamp(time.time() - 7200, UTC).strftime("%Y-%m-%d %H:%M")
+    asked = []
+
+    def fetch(url: str) -> bytes:
+        asked.append(url)
+        if len(asked) == 1:
+            raise ConnectionResetError
+        if "asos.py" in url:
+            return f"station,valid,tmpf,dwpf,sknt,gust,vsby,alti,wxcodes\nORD,{minute},68,50,10,,10,30,\n".encode()
+        return b'{"data": []}' if "vtec" in url else b'{"features": []}'
+
+    [event] = asyncio.run(_take(_source(fetch, 4, _Reports()), 1))
+    assert event.event_id.startswith("KORD")
+
+
+@pytest.mark.parametrize("live", ["weather", "wikipedia"])
+def test_catching_up_does_not_stop_the_threshold(live: str) -> None:
+    ingestion = build_state(f"configs/live_{live}.yaml", allow_restore=False).config["streaming"]["ingestion"]
+    # A computer that scores only 100 events per second needs this long for a full queue.
+    assert ingestion["lag_circuit_breaker_seconds"] > ingestion["queue_max_size"] / 100
+
+
+def test_drift_checks_ignore_the_weather_but_notice_a_wrong_unit() -> None:
+    cfg = build_state("configs/live_weather.yaml", allow_restore=False).drift.cfg
+    assert not cfg.small_drift.enabled
+    detector = RawInputDetector(cfg.raw_inputs)
+    rng = random.Random(0)
+
+    def hours(first: int, n: int, warmer: float = 0.0, fahrenheit: bool = False) -> bool:
+        for i in range(first * 2000, (first + n) * 2000):
+            celsius = rng.gauss(10 + warmer, 12)
+            reading = {
+                "temperature": celsius * 1.8 + 32 if fahrenheit else celsius,
+                "humidity": rng.uniform(30, 100), "wind": rng.expovariate(0.1), "gusts": rng.expovariate(0.07),
+                "visibility": 10.0, "weather": rng.choice(["nothing special", "rain"]),
+            }  # fmt: skip
+            detector.observe(reading, i * 1.8)
+        detector.evaluate()
+        return detector.evaluate()
+
+    hours(0, 25)
+    assert detector.ready
+    # The next day is 3 degrees warmer all over the world, which is a lot.
+    assert hours(25, 6, warmer=3.0) is False
+    assert hours(31, 6, fahrenheit=True) is True
+    assert any(reason.startswith("temperature:") for reason in detector.reasons)
