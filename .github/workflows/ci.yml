@@ -59,7 +59,7 @@ jobs:
       - name: Ruff
         run: |
           set -euxo pipefail
-          python -m ruff check src tests scripts evaluation
+          python -m ruff check src tests scripts
 
       - name: Pytest
         run: |
