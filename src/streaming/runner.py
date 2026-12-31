@@ -116,7 +116,9 @@ class QueueItem:
     on_failure: Callable[[str], Awaitable[None]] | None = None
 
 
-def _build_source(config: dict[str, Any], report: Report | None = None) -> tuple[Any, bool]:
+def _build_source(
+    config: dict[str, Any], report: Report | None = None, last_scored: float | None = None
+) -> tuple[Any, bool]:
     from src.streaming.sources import (
         DriftScenario,
         JSONLReplaySource,
@@ -167,7 +169,7 @@ def _build_source(config: dict[str, Any], report: Report | None = None) -> tuple
             weather = WeatherConfig(**scfg.get("weather", {}))
             return WeatherSource(weather, event_model, report or nobody), False
         wikipedia = WikipediaConfig(**scfg.get("wikipedia", {}))
-        return WikipediaSource(wikipedia, event_model, report or nobody), False
+        return WikipediaSource(wikipedia, event_model, report or nobody, last_scored=last_scored), False
 
     if scfg["source"] == "kafka":
         from src.streaming.kafka_source import KafkaConfig, KafkaEventSource
@@ -1160,7 +1162,7 @@ async def run_stream_forever(
                     return list(labels)
                 return unknown
 
-            source, is_kafka = _build_source(state.config, report)
+            source, is_kafka = _build_source(state.config, report, state.runtime.last_event_ts)
             await process_source_with_backpressure(state, source, is_kafka=is_kafka)
             state.runtime.stream_status = "finished"
             state.logger.info("stream_finished")

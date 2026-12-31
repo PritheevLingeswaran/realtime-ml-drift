@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ import pytest
 
 from src.schemas.use_case import UseCase
 from src.streaming import wikipedia_source as wiki
-from src.streaming.runner import build_state, save_feedback
+from src.streaming.runner import _build_source, build_state, save_feedback
 from src.utils.config import load_yaml
 from src.utils.config_schema import ConfigError
 
@@ -215,6 +216,7 @@ def _delta(**counts: dict[str, int]) -> dict:
         ({"reference": {"removed": 2, "inserted": 1}, "sentence": {"inserted": 1}}, "source removed"),
         ({"sentence": {"removed": 3}}, "text removed"),
         ({"word": {"modified": 1}}, "wording changed"),
+        ({"word": {"removed": 7}, "heading": {"removed": 1}}, "wording changed"),
         ({"category": {"inserted": 1}}, "no text changed"),
         ({}, "no text changed"),
     ],
@@ -282,3 +284,74 @@ def test_edits_do_not_wait_forever(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(wiki, "MAX_WAIT_S", 0.0)
     [event] = _run([_line(_change(10))], [], 1)
     assert event.warning == "none"
+
+
+def _before(revision: int, user: str) -> dict[str, Any]:
+    return {"rev_id": revision, "rev_size": 1000, "editor": {"user_text": user}}
+
+
+def test_undoing_an_own_edit_is_not_undoing_others() -> None:
+    def kind(previous_editor: str) -> str:
+        change = _change(14, user="Ann", undoes=12, prior_state__revision=_before(13, previous_editor))
+        fields = wiki.to_fields(change)
+        assert fields is not None
+        return CASE.event_model()(**fields).model_dump()["kind"]
+
+    assert (kind("Bob"), kind("Ann")) == ("undoes others", "undoes own edit")
+
+
+def test_undone_edits_are_found_without_memory() -> None:
+    # After a restart, the edits from before are not in memory. The version before the undoing one is named.
+    undone = wiki.UndoneEdits()
+    assert undone.undone_by(_change(14, undoes=12, prior_state__revision=_before(13, "Bob"))) == ["13"]
+    assert undone.undone_by(_change(14, undoes=12, prior_state__revision=_before(13, "Ann"))) == []
+
+
+def test_an_edit_that_arrives_after_the_one_that_undid_it() -> None:
+    undone = wiki.UndoneEdits()
+    assert undone.undone_by(_change(14, undoes=11)) == []
+    assert undone.remember(_change(12, user="Bob")) is True
+    assert undone.remember(_change(12, user="Bob")) is False  # Reported once.
+    assert undone.remember(_change(13, user="Ann")) is False  # Ann changed her mind.
+    assert undone.remember(_change(15, user="Bob")) is False and undone.remember(_change(11, user="Bob")) is False
+
+
+def test_undoing_one_older_edit() -> None:
+    undone = wiki.UndoneEdits()
+    for revision in (10, 11):
+        undone.remember(_change(revision, user="Bob"))
+    summary = "Undid revision [[Special:Diff/10|10]] by [[Special:Contributions/Bob|Bob]]"
+    change = _change(12, revision__comment=summary)
+    change["revision"]["revert"] = {"method": "undo", "is_exact": False}
+    assert undone.undone_by(change) == ["10"]
+    change["page"]["page_id"] = 2  # The summary is written by people, so it may name anything.
+    assert undone.undone_by(change) == []
+
+
+@pytest.mark.parametrize(
+    "odd", [{"delta": [1]}, {"delta": _delta(word=None)}, {"performer": None}, {"page": None}, {"meta": "x"}]  # type: ignore[arg-type]
+)
+def test_one_odd_message_does_not_stop_the_stream(odd: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(wiki, "MAX_WAIT_S", 0.0)
+    [event] = _run([_line({**_change(10), **odd}), _line(_change(11))], [], 1)
+    assert event.event_id == "11"
+
+
+def test_a_restart_does_not_read_everything_again() -> None:
+    async def report(labels: dict[str, bool]) -> list[str]:
+        return []
+
+    def start(last_scored: float | None) -> float:
+        source = wiki.WikipediaSource(wiki.WikipediaConfig(), CASE.event_model(), report, last_scored=last_scored)
+        assert source._last[wiki.EDITS] == source._last[wiki.TAGS]
+        return time.time() - source._last[wiki.EDITS].timestamp()
+
+    assert start(None) == pytest.approx(6 * 3600, abs=5)
+    assert start(time.time() - 60) == pytest.approx(3660, abs=5)
+    assert start(time.time() - 86400) == pytest.approx(6 * 3600, abs=5)  # After a day, the last hours are enough.
+
+
+def test_the_service_says_where_to_go_on() -> None:
+    config = build_state("configs/live_wikipedia.yaml", allow_restore=False).config
+    source, _ = _build_source(config, None, time.time())
+    assert time.time() - source._last[wiki.EDITS].timestamp() == pytest.approx(wiki.READ_AGAIN_S, abs=5)

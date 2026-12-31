@@ -15,7 +15,9 @@ only compared here. The service does not use it.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import sys
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -34,6 +36,7 @@ from src.streaming.wikipedia_source import (
     EDITS,
     STREAMS,
     TAGS,
+    TAGS_WITHIN_S,
     Tags,
     UndoneEdits,
     WikipediaConfig,
@@ -61,13 +64,16 @@ def collect(folder: Path, hours: float) -> None:
         source._last.setdefault(stream, end - timedelta(hours=hours))
         with (folder / name).open("w", encoding="utf-8") as f:
             while source._last[stream] < end - timedelta(minutes=1):
-                response = source._connect(stream, source._last[stream].strftime("%Y-%m-%dT%H:%M:%SZ"))
-                rest = b""
-                while (chunk := response.read1(1 << 18)) and source._last[stream] < end - timedelta(minutes=1):
-                    *lines, rest = (rest + chunk).split(b"\n")
-                    changes = source._changes(stream, lines)
-                    f.writelines(json.dumps(c) + "\n" for c in changes if c["page"]["namespace_id"] == 0)
-                response.close()
+                try:
+                    with source._connect(stream, source._last[stream].strftime("%Y-%m-%dT%H:%M:%SZ")) as response:
+                        rest = b""
+                        while (chunk := response.read1(1 << 18)) and source._last[stream] < end - timedelta(minutes=1):
+                            *lines, rest = (rest + chunk).split(b"\n")
+                            changes = source._changes(stream, lines)
+                            f.writelines(json.dumps(c) + "\n" for c in changes if c["page"]["namespace_id"] == 0)
+                except (OSError, http.client.HTTPException) as ex:
+                    print(f"{name}: {ex!r}, trying again", file=sys.stderr)
+                    time.sleep(10)
                 time.sleep(1)
 
 
@@ -167,6 +173,10 @@ def evaluate(folder: Path) -> dict[str, Any]:
     now = ts.min() + LEARN_HOURS * 3600
     old = ts <= now - state.feedback.cfg.label_delay_seconds
     test = (ts > now) & (ts <= ts.max() - LEFT_OUT_HOURS * 3600)
+    # Some edits are undone within seconds, before the service has scored them. Flagging those helps nobody.
+    too_late = known_at <= ts + TAGS_WITHIN_S
+    already_undone = int((test & too_late).sum())
+    test &= ~too_late
 
     def pick(mask: np.ndarray) -> list[Row]:
         return [r for r, use in zip(rows, mask, strict=True) if use]
@@ -205,7 +215,7 @@ def evaluate(folder: Path) -> dict[str, Any]:
 
     return {
         "learned_from": {"edits": n_old, "undone": int(data.is_fraud.sum()), "from": day(ts.min()), "until": day(now)},
-        "tested_on": {"edits": len(tested), "undone": int(undone.sum()), "until": day(ts[test].max())},
+        "tested_on": {"edits": len(tested), "undone": int(undone.sum()), "left_out_because_already_undone": already_undone, "until": day(ts[test].max())},
         "newest_editors_first": quality(newest, undone),
         "anomaly_model": quality(np.array(unusual), undone),
         "learned_without_text": quality(without_text, undone),

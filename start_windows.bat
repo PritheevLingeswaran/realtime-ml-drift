@@ -25,7 +25,7 @@ if /i "%~1"=="install-only" exit /b 0
 echo.
 echo Starting. Your browser opens http://localhost:8000 in about 15 seconds.
 echo To stop, press Ctrl+C in this window.
-if /i "%~1"=="wikipedia" echo Wikipedia needs a lot of data: almost 2 GB at the start, then about 300 MB per hour.
+if /i "%~1"=="wikipedia" echo Wikipedia needs a lot of data: almost 2 GB at the first start, then about 300 MB per hour.
 echo.
 start "" /min cmd /c "ping -n 16 127.0.0.1 >nul & start http://localhost:8000"
 .venv\Scripts\python.exe scripts\run_all.py --config %CONFIG%

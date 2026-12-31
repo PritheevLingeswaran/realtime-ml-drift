@@ -25,10 +25,10 @@ events:
   categories:
     editor_type: {label: kind of editor, plural: kinds of editors, values: [registered, temporary]}
     summary: {label: edit summary, plural: kinds of edit summaries, values: [none, section only, written]}
-    kind: {label: kind of edit, plural: kinds of edits, values: [change, minor change, undoes others]}
+    kind: {label: kind of edit, plural: kinds of edits, values: [change, minor change, undoes others, undoes own edit]}
     text: {label: what changed, plural: kinds of text changes, values: [no text changed, wording changed, new text with a source, new text without a source, text removed, source removed]}
     # From the filters of Wikipedia, which read the changed text.
-    warning: {label: warning sign, plural: warning signs, highlight: true, values: [none, possible vandalism, text removed without a reason, sources removed, personal data changed, claim about a living person without a source, weak source, promotion or opinion, asked for a source while writing, copied text]}
+    warning: {label: warning sign, plural: warning signs, highlight: true, values: [none, possible vandalism, text removed without a reason, possible advertising, not in English, misleading summary, sources removed, personal data changed, claim about a living person without a source, weak source, promotion or opinion, asked for a source while writing, copied text]}
   ids:
     page: {label: page, plural: pages}
   # With one day to learn from, the model would only remember when there were many bad edits yesterday.
