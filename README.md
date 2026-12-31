@@ -155,9 +155,6 @@ Measured in a small cloud container (Intel Xeon 2.3 GHz, one core for the servic
 | API, 3 clients | p50 `1.2 ms`, p95 `2.9 ms`, p99 `8 ms`, `1550` requests/s | `scripts/load_test_api.py` |
 | Stream, one event at a time | `4200` events/s, no drops or crashes in 30 seconds | `scripts/soak_test.py --smoke_mode --smoke_seconds 30` |
 
-Older, longer runs are in [`docs/benchmark_report.md`](docs/benchmark_report.md) and
-[`docs/soak_report.md`](docs/soak_report.md) (6 hours). They were measured on another machine and older code.
-
 ## How to Run
 
 ### On Windows, the short way
@@ -197,6 +194,9 @@ They run without the internet, on Linux and in part on Windows, for every change
 `docker-compose.prod.yml` runs the service without root, with API keys, Prometheus and Grafana, and reads events from
 Kafka or `POST /score`. See [`docs/deployment.md`](docs/deployment.md), [`docs/security.md`](docs/security.md) and
 [`docs/runbook.md`](docs/runbook.md).
+
+Why it is built this way: [`docs/decisions.md`](docs/decisions.md), [`docs/tradeoffs.md`](docs/tradeoffs.md) and
+[`docs/failure_cases.md`](docs/failure_cases.md). To see drift in Grafana: [`docs/demo.md`](docs/demo.md).
 
 ## Sources
 
