@@ -1,0 +1,62 @@
+# Live weather from stations all over the world. Where is it dangerous right now? In the USA, official
+# warnings say so, and the service learns from them. Run it with configs/live_weather.yaml. The fields
+# are filled by src/streaming/weather_source.py.
+events:
+  words:
+    event: weather reading
+    events: weather readings
+    entity: station
+    entities: stations
+    problem: official warning
+    problems: official warnings
+    confirm: Dangerous
+    deny: Harmless
+  numbers:
+    temperature: {label: temperature, plural: temperatures, unit: °C, decimals: 0, follow: [mean, std, change]}
+    humidity: {label: humidity, plural: humidities, unit: "%", min: 0, decimals: 0, follow: [mean, change]}
+    wind: {label: wind, plural: winds, unit: km/h, min: 0, decimals: 0, follow: [mean, std, change]}
+    gusts: {label: gust speed, plural: gust speeds, unit: km/h, min: 0, decimals: 0, follow: [mean, change]}
+    visibility: {label: visibility, plural: visibilities, unit: km, min: 0, decimals: 1, follow: [mean, change]}
+    pressure: {label: air pressure, plural: air pressures, unit: hPa, min: 0, decimals: 0, follow: [mean, std, change]}
+  categories:
+    weather: {label: weather, plural: kinds of weather, values: [nothing special, rain, snow, freezing rain, thunderstorm, fog, dust or smoke]}
+  ids: {}
+  # Stations are in all time zones. With one day to learn from, the model would only remember when it
+  # was foggy yesterday.
+  use_hour: false
+
+feature_engineering:
+  window_seconds: 86400
+  # Stations report once an hour, so there is something to compare with after a few hours.
+  burn_in_seconds: 21600
+  # Not among them: how many readings a station sends, which says nothing about the weather.
+  features:
+    - temperature
+    - humidity
+    - wind
+    - gusts
+    - visibility
+    - pressure
+    - temperature_mean
+    - temperature_std
+    - temperature_change
+    - humidity_mean
+    - humidity_change
+    - wind_mean
+    - wind_std
+    - wind_change
+    - gusts_mean
+    - gusts_change
+    - visibility_mean
+    - visibility_change
+    - pressure_mean
+    - pressure_std
+    - pressure_change
+
+drift:
+  raw_inputs:
+    # The sun wanders around the world, so each hour is compared with the same hour of the day before.
+    # Changes are noticed from the second day on.
+    cycle: day
+    reference_events_per_hour: 4000
+    window_events: 4000
