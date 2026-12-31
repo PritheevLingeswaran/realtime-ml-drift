@@ -75,9 +75,10 @@ class AlertStore:
         self._buf.clear()
         self._seen_ids.clear()
         self._seen_set.clear()
-        for row in state.get("alerts", []):  # type: ignore[union-attr]
+        # The sizes may have been changed since. The newest alerts come first, and the newest ids last.
+        for row in state.get("alerts", [])[: self.max_size]:  # type: ignore[index]
             self._buf.append(Alert(**row))  # type: ignore[arg-type]
-        for alert_id in state.get("seen_ids", []):  # type: ignore[union-attr]
+        for alert_id in state.get("seen_ids", [])[-self.dedupe_size :]:  # type: ignore[index]
             aid = str(alert_id)
             self._seen_ids.append(aid)
             self._seen_set.add(aid)
