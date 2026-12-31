@@ -3,7 +3,7 @@
     python scripts/publish_live.py --out live-data/weather.json      # about two minutes
 
 The public dashboard has no server. .github/workflows/live.yml runs this every hour. The page loads the file,
-fetches the readings since then by itself, and scores them with frontend/js/live.js. That is why everything in
+fetches the readings since then by itself, and scores them with frontend/js/live_weather.js. That is why everything in
 the file is plain numbers: the trees of the learned model, and for each station its averages of the last day.
 """
 
@@ -126,7 +126,9 @@ def stations_now(state: ServiceState, used: list[str]) -> dict[str, list[Any]]:
     return out
 
 
-def pack(state: ServiceState, client: TestClient, events: Labelled, samples: list[dict[str, Any]]) -> dict[str, Any]:
+def small(state: ServiceState, client: TestClient) -> dict[str, Any]:
+    """The learned model and its figures, which every live page needs."""
+
     def get(path: str) -> Any:
         answer = client.get(path, headers=ADMIN)
         answer.raise_for_status()
@@ -138,35 +140,45 @@ def pack(state: ServiceState, client: TestClient, events: Labelled, samples: lis
     model = state.models.live.snapshot_state()
     if model["kind"] != "fraud":
         raise ModelActionError("the learned model is not in use")
-    numbers = list(state.use_case.numbers)
-    assert set(numbers) == NUMBERS
     return {
         "made_at": time.time(),
-        "until": events[-1][0].ts,
-        "use_case": {**get("/use_case"), "name": "weather", "link": None},
-        "warnings": sorted(WARNINGS),
         "window_seconds": state.config["feature_engineering"]["window_seconds"],
-        "numbers": numbers,
-        "stations": stations_now(state, numbers),
+        "max_events_per_entity": state.config["feature_engineering"]["max_events_per_entity"],
+        "numbers": list(state.use_case.numbers),
         "model": {k: v for k, v in model.items() if k not in ("kind", "details")},
         "recent_scores": [round(s, 4) for s in state.threshold._scores],
-        "samples": samples,
         "state": get("/state"),
-        "alerts": [{k: a[k] for k in ALERT_FIELDS} for a in get("/alerts")[:ALERTS]],
         "report": report,
         "quality": get("/feedback/quality?days=3650"),
     }
 
 
-def config_in(folder: str) -> str:
+def pack(state: ServiceState, client: TestClient, events: Labelled, samples: list[dict[str, Any]]) -> dict[str, Any]:
+    assert set(state.use_case.numbers) == NUMBERS
+    alerts = client.get("/alerts", headers=ADMIN).json()[:ALERTS]
+    return {
+        **small(state, client),
+        "until": events[-1][0].ts,
+        "use_case": {**client.get("/use_case", headers=ADMIN).json(), "name": "weather", "link": None},
+        "warnings": sorted(WARNINGS),
+        "stations": stations_now(state, list(state.use_case.numbers)),
+        "samples": samples,
+        "alerts": [{k: a[k] for k in ALERT_FIELDS} for a in alerts],
+    }
+
+
+def config_in(folder: str, config: str = CONFIG, use_case: str | None = None) -> str:
     """The settings of the live service, but its state is kept in this folder."""
     # The state of a service on the same computer must stay as it is.
     own = {
         "api": {"start_background_stream": False},
         "state": {"snapshot": {"path": str(Path(folder) / "state.json"), "interval_seconds": 1e9}},
     }
+    if use_case is not None:
+        # Events are given to the service directly. The source of the original settings has other fields.
+        own |= {"use_case": use_case, "streaming": {"source": "synthetic"}}
     path = Path(folder) / "config.yaml"
-    path.write_text(json.dumps(deep_merge(load_yaml(CONFIG), own)), encoding="utf-8")
+    path.write_text(json.dumps(deep_merge(load_yaml(config), own)), encoding="utf-8")
     return str(path)
 
 
