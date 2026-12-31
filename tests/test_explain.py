@@ -8,7 +8,7 @@ from src.utils.config import load_yaml
 TYPICAL: Row = {"amount": 40.0, "count": 2.0, "hour": 12.0, "merchant_category": "food"}
 
 PAYMENTS = UseCase.model_validate(load_yaml("configs/use_cases/payments.yaml")["events"])
-MACHINES = UseCase.model_validate(load_yaml("configs/use_cases/machines.yaml")["events"])
+MACHINES = UseCase.model_validate(load_yaml("tests/use_cases/machines.yaml")["events"])
 
 
 class Model:
@@ -89,7 +89,7 @@ def test_sentences_use_the_words_of_the_use_case() -> None:
     assert text("rate_per_min", 9.0) == "9 readings per minute in the last hour, usually 1"
     assert value_text("temperature_mean", 65.04, MACHINES) == "65.0 °C"
     assert value_text("mode", "idle", MACHINES) == "idle"
-    logins = UseCase.model_validate(load_yaml("configs/use_cases/logins.yaml")["events"])
+    logins = UseCase.model_validate(load_yaml("tests/use_cases/logins.yaml")["events"])
     row: Row = {"failed_attempts": 4.0, "failed_attempts_mean": 1.5, "count": 5.0}
     sentence = describe("failed_attempts", row, {"failed_attempts": 0.0}, 3600.0, logins)
     assert sentence == "failed attempts 4 is 3 times this user's average of 1.5"
