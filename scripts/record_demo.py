@@ -89,7 +89,7 @@ STORIES = {
         events=weather,
     ),
     "wikipedia": Story(
-        about=INTRO + "The edits are real, from English Wikipedia on 30 December 2026, without names. Partway "
+        about=INTRO + "The edits are real, from English Wikipedia on 30 and 31 December 2026, without names. Partway "
         "through, a model takes over that learned from edits which other editors undid.",
         use_case="wikipedia",
         events=wikipedia,
