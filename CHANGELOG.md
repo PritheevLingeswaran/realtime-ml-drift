@@ -44,6 +44,13 @@
 - Events can say `learn: false` if nobody can tell whether they were a problem. Use cases can leave out the hour of
   the day with `use_hour: false`. Alerts have `confirmed`, the answer that was reported.
 - In live streams, alerts that nobody reports after a while count as wrong. Precision used to show 100% there.
+- Fix: a broken download could freeze or crash the weather stream, and a station with a wrong clock was silenced.
+- Fix: short storm warnings of the past were missed, and "10 km or more" was written in two ways.
+- Fix: alerts that nobody can judge asked for an answer that could not be saved. They now have `learn: false`.
+- Fix: "the weather has changed" was on nearly all the time from the second day on.
+- Fix: live streams set off the lag switch on slow computers, which froze the threshold for good.
+- Fix: a full disk stopped live streams. A new model could get the version number of an old one.
+- Fix: "Time to answer" showed the start of slow streams for hours. Readings sent from the form are not learned from.
 - Remove the use cases for logins, machines and the compressor, their recordings, and
   `scripts/evaluate_machine.py`. `payments` stays as the default for tests and benchmarks.
 
