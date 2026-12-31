@@ -55,8 +55,18 @@ feature_engineering:
 
 drift:
   raw_inputs:
-    # The sun wanders around the world, so each hour is compared with the same hour of the day before.
-    # Changes are noticed from the second day on.
+    # Is the weather of the world as a whole different from the same hour of the first day? The weather does
+    # change every day, so the limits are above what three normal days in December 2026 showed (at most 0.15,
+    # 0.11 and 3.6). They notice faults, such as temperatures in another unit, and later the seasons.
+    # Air pressure is left out: high and low pressure areas move it as much as a fault would (0.37).
     cycle: day
+    numeric_fields: [temperature, humidity, wind, gusts, visibility]
     reference_events_per_hour: 4000
-    window_events: 4000
+    # A bit more than one hour, because each country reports at another minute.
+    window_events: 10000
+    min_samples: 5000
+    min_ks: 0.25
+    min_psi: 0.25
+    min_tail_ratio: 10
+  # Made for changes that are smaller than those between two days.
+  small_drift: {enabled: false}
