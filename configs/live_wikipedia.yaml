@@ -7,6 +7,10 @@ use_case: wikipedia
 
 streaming:
   source: wikipedia
+  ingestion:
+    # While it catches up, events wait in the queue, on a slow computer for many seconds. That is normal here,
+    # and must not stop the threshold from adjusting. The default of 5 seconds is for payments.
+    lag_circuit_breaker_seconds: 120
   wikipedia:
     # Start this many hours in the past, so that the model has something to learn from. The stream is
     # read about 100 times faster than it happened until it has caught up.
