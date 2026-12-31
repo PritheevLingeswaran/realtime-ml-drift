@@ -1,4 +1,4 @@
-.PHONY: install lock audit image test lint format run_api run_stream gen_stream eval run_all
+.PHONY: install lock audit image test lint format run_api run_stream gen_stream run_all
 
 install:
 	python -m pip install -r requirements-dev.txt
@@ -17,7 +17,7 @@ test:
 	python -m pytest
 
 lint:
-	python -m ruff check src tests scripts evaluation
+	python -m ruff check src tests scripts
 
 format:
 	python -m ruff format .
@@ -30,9 +30,6 @@ run_api:
 
 run_stream:
 	python scripts/run_stream.py --config configs/dev.yaml
-
-eval:
-	python scripts/run_eval.py --config configs/replay.yaml
 
 run_all:
 	python scripts/run_all.py --config configs/dev.yaml
