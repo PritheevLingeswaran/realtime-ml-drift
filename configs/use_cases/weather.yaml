@@ -12,12 +12,12 @@ events:
     confirm: Dangerous
     deny: Harmless
   numbers:
-    temperature: {label: temperature, plural: temperatures, unit: °C, decimals: 0, follow: [mean, std, change]}
-    humidity: {label: humidity, plural: humidities, unit: "%", min: 0, decimals: 0, follow: [mean, change]}
-    wind: {label: wind, plural: winds, unit: km/h, min: 0, decimals: 0, follow: [mean, std, change]}
-    gusts: {label: gust speed, plural: gust speeds, unit: km/h, min: 0, decimals: 0, follow: [mean, change]}
-    visibility: {label: visibility, plural: visibilities, unit: km, min: 0, decimals: 1, follow: [mean, change]}
-    pressure: {label: air pressure, plural: air pressures, unit: hPa, min: 0, decimals: 0, follow: [mean, std, change]}
+    temperature: {label: temperature, plural: temperatures, unit: °C, decimals: 0, typical: 15, follow: [mean, std, change]}
+    humidity: {label: humidity, plural: humidities, unit: "%", min: 0, decimals: 0, typical: 60, follow: [mean, change]}
+    wind: {label: wind, plural: winds, unit: km/h, min: 0, decimals: 0, typical: 10, follow: [mean, std, change]}
+    gusts: {label: gust speed, plural: gust speeds, unit: km/h, min: 0, decimals: 0, typical: 15, follow: [mean, change]}
+    visibility: {label: visibility, plural: visibilities, unit: km, min: 0, decimals: 1, typical: 10, follow: [mean, change]}
+    pressure: {label: air pressure, plural: air pressures, unit: hPa, min: 0, decimals: 0, typical: 1015, follow: [mean, std, change]}
   categories:
     weather: {label: weather, plural: kinds of weather, values: [nothing special, rain, snow, freezing rain, thunderstorm, fog, dust or smoke]}
   ids: {}
