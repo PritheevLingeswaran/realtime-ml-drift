@@ -308,6 +308,7 @@ class _Feedback(_Section):
     max_events: Annotated[int, Field(ge=1000)] = 2_000_000
     label_delay_seconds: NonNegative = 604_800
     min_frauds: Annotated[int, Field(ge=20)] = 50
+    problems_report_themselves: bool = False
 
 
 class _Security(_Section):
