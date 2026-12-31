@@ -91,7 +91,8 @@ def describe(name: str, row: Row, typical: Row, window_seconds: float, case: Use
     if name in case.numbers:
         number = case.numbers[name]
         earlier, mean = float(row.get("count", 0.0)), float(row.get(f"{name}_mean", 0.0))
-        if earlier >= 3 and mean > 0 and value >= 2 * mean:
+        # "4 times" makes no sense for numbers that do not start at zero: 4 °C is not twice as warm as 2 °C.
+        if number.min >= 0 and earlier >= 3 and mean > 0 and value >= 2 * mean:
             times = f"{value / mean:.0f} times this {words.entity}'s average of {number.text(mean, average=True)}"
             return f"{number.label} {number.text(value)} is {times}"
         return f"{number.label} {number.text(value)}, usually about {number.text(usual)}"
