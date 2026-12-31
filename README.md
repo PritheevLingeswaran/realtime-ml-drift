@@ -38,7 +38,7 @@ sees what happened to the text and its sources, and the warning signs of Wikiped
 
 ## Results
 
-Everything was fixed before each test. Each was run once, and the weather test again after a bug in it was fixed. Numbers are for flagging the 1% of which the
+The two weather results and the Wikipedia Thursday were run again after bugs were fixed. The other tests were run once. Numbers are for flagging the 1% of which the
 model is most sure. [`docs/evaluation_public_data.md`](docs/evaluation_public_data.md) has the details.
 
 **Weather.** Learned from five days of readings and official warnings at 800 US stations, tested on the next three
@@ -49,20 +49,20 @@ days. 6 to 7% of all readings fall under an official warning or advisory.
 | At the same stations | 26% | 32% | **61%** |
 | At 400 stations it had never seen | 40% | 49% | **65%** |
 
-**Wikipedia.** Learned from one day of edits, tested on the next ten hours. 3.1% of all edits are undone later.
+**Wikipedia.** Learned from one day of edits, tested on the next ten hours. About 3% of all edits are undone later.
 
-| | Anomaly model | Newest editors first | Learned model |
-| --- | ---: | ---: | ---: |
-| Flagged edits that were undone later | 3% | 28% | **66%** |
-| The same, counting each editor only once | | 17% | **43%** |
+| Flagged edits that were undone later | Newest editors first | Wikipedia's own score | Learned, without the text | Learned model |
+| --- | ---: | ---: | ---: | ---: |
+| Thursday | 26% | 30% | 40% | **51%** |
+| Sunday, looked at only once | 11% | 20% | 35% | **42%** |
 
-Without knowing what happened to the text, it would be 50%. Wikipedia's own risk score, which is made for all languages,
-reaches 35% on the same edits.
+Wikipedia's own score has a harder task: one model for all languages. A few people with many undone edits weigh a lot. If each
+editor counts only once, it is 38% and 35%.
 
 **What both show:** looking for the unusual is not enough. Learning from what turned out to be true is much better,
 also than a simple rule.
 
-At this setting most cases are missed: about 10% of the readings under a warning are flagged, and 21% of the undone edits.
+At this setting most cases are missed: about 10% of the readings under a warning are flagged, and 12% to 19% of the undone edits.
 Flagging more finds more, with more false alerts.
 
 **Earlier tests.** The service was first built and tested on card payments, including real fraud. The fraud model
@@ -141,6 +141,8 @@ millisecond.
 | One bad download froze the weather stream forever, without an error | The missing header raised `StopIteration` in another thread. Python cannot pass that on, so the service waited for an answer that never came | Raise a normal error and try again: `src/streaming/weather_source.py` |
 | "The weather has changed" was on nearly all the time | It compared today with yesterday, and the weather is different every day. I had only tested the first day | Limits above the normal change between days, checked with real days and made-up faults: `configs/use_cases/weather.yaml` |
 | The model learned that thunderstorms are harmless | Past warnings were looked up every two hours, but storm warnings are shorter. 17 of 18 were missed | Ask for storm warnings by time span: `add_storms` in the same file |
+| My Wikipedia result was too good: 66% | It counted edits that were already undone before the service could flag them. That helps nobody | Leave them out, and test on another day too: 51% and 42% |
+| Every restart downloaded 2 GB again | The Wikipedia stream always started six hours back | Go on one hour before the last scored edit: `src/streaming/wikipedia_source.py` |
 | Normal traffic looked like drift | The reference was learned while the time windows were still filling up | Wait until they are full: `burn_in_seconds` in `src/streaming/runner.py` |
 | The threshold kept moving during drift | The drift flag was cleared between two checks, so it was on for 1 of 200 events | Keep the last verdict until the next check: `src/drift/monitor.py` |
 | Saving events nearly halved the speed | Two threads passed Python's global lock back and forth for every row | One SQL statement per batch: `src/feedback/store.py` |
@@ -174,7 +176,7 @@ Measured in a small cloud container (Intel Xeon 2.3 GHz, one core for the servic
 3. Double-click `start_windows.bat` in the unpacked folder
 
 The first start installs what is needed and takes a few minutes. Then your browser opens with the live weather. For
-Wikipedia, run `start_windows.bat wikipedia` in a terminal. It downloads almost 2 GB at the start and about 300 MB per hour.
+Wikipedia, run `start_windows.bat wikipedia` in a terminal. It downloads almost 2 GB at the first start and about 300 MB per hour.
 
 ### On Mac and Linux
 
