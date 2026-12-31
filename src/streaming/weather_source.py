@@ -87,6 +87,9 @@ FETCH_TIMEOUT_S = 90.0
 # to be scored is tried again.
 REPORT_EVERY = 10_000
 REPORT_TRIES = 5
+# New readings are passed on evenly over this part of the time until the next download. All at once, the
+# dashboard would show one burst per minute.
+SPREAD = 0.8
 
 Report = Callable[[dict[str, bool]], Awaitable[list[str]]]
 
@@ -313,20 +316,26 @@ class WeatherSource(EventSource):
     async def stream(self) -> AsyncIterator[BaseEvent]:
         fetch = self._history if self.cfg.history_hours > 0 else self._now
         while True:
+            started = time.monotonic()
             readings: list[Reading] = []
             try:
                 readings = await asyncio.to_thread(fetch)
             except (OSError, http.client.HTTPException, ValueError, KeyError, StopIteration) as ex:
                 # Live data is worth more than history, so go on without it.
                 self._logger.warning("weather_not_available", error=repr(ex))
-            for n, (event, warned) in enumerate(self.events(readings), 1):
+            events = self.events(readings)
+            live = fetch == self._now
+            pause = SPREAD * self.cfg.poll_seconds / len(events) if live and events else 0.0
+            for n, (event, warned) in enumerate(events, 1):
                 yield event
+                if pause:
+                    await asyncio.sleep(pause)
                 # Only now: after a few tries, a report about an event nobody has seen is given up.
                 if warned:
                     self._waiting[event.event_id] = REPORT_TRIES
                 if n % REPORT_EVERY == 0:
                     await self._send_reports()
             await self._send_reports()
-            if fetch == self._now:
-                await asyncio.sleep(self.cfg.poll_seconds)
+            if live:
+                await asyncio.sleep(max(0.0, self.cfg.poll_seconds - (time.monotonic() - started)))
             fetch = self._now
