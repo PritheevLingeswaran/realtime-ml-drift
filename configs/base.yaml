@@ -3,7 +3,7 @@ app:
   env: dev
   seed: 42
 
-# What the events are about: payments, logins, machines, or a file of your own.
+# What the events are about: payments, weather, wikipedia, or a file of your own.
 # See docs/use_cases.md. The environment variable USE_CASE overrides it.
 use_case: payments
 
