@@ -26,7 +26,8 @@ minute on average. For each one, the service decides within milliseconds whether
 4. **It notices change.** When readings in general differ from before, that is *drift*, and the model may no
    longer fit. The service warns and stops adjusting its alert threshold until that has passed or someone accepts it.
 
-With Wikipedia it is the same: editors undo bad edits, and the service learns from that which edits will be undone.
+With Wikipedia it is the same: editors undo bad edits, and the service learns from that which edits will be undone. It
+sees what happened to the text and its sources, and the warning signs of Wikipedia's filters, such as "possible vandalism".
 
 ![Flagged weather readings with the reasons](docs/images/weather.png)
 
@@ -48,16 +49,20 @@ days. 6 to 7% of all readings fall under an official warning or advisory.
 | At the same stations | 26% | 32% | **61%** |
 | At 400 stations it had never seen | 40% | 49% | **65%** |
 
-**Wikipedia.** Learned from one day of edits, tested on the next nine hours. 2.6% of all edits are undone later.
+**Wikipedia.** Learned from one day of edits, tested on the next ten hours. 3.1% of all edits are undone later.
 
 | | Anomaly model | Newest editors first | Learned model |
 | --- | ---: | ---: | ---: |
-| Flagged edits that were undone later | 2% | 27% | **46%** |
+| Flagged edits that were undone later | 3% | 28% | **66%** |
+| The same, counting each editor only once | | 17% | **43%** |
+
+Without knowing what happened to the text, it would be 50%. Wikipedia's own risk score, which is made for all languages,
+reaches 35% on the same edits.
 
 **What both show:** looking for the unusual is not enough. Learning from what turned out to be true is much better,
 also than a simple rule.
 
-At this setting most cases are missed: about 10% of the readings under a warning are flagged, and 18% of the undone edits.
+At this setting most cases are missed: about 10% of the readings under a warning are flagged, and 21% of the undone edits.
 Flagging more finds more, with more false alerts.
 
 **Earlier tests.** The service was first built and tested on card payments, including real fraud. The fraud model
@@ -90,7 +95,7 @@ flowchart LR
 ## Questions and Answers
 
 **Is this really live?**
-Yes. Weather readings are fetched every minute. Wikipedia edits arrive one or two seconds after they were made, and
+Yes. Weather readings are fetched every minute. Wikipedia edits are scored about 20 seconds after they were made, and
 there every alert links to the edit. The public website plays recordings, because it has no server behind it.
 
 **Does it predict the weather?**
@@ -104,6 +109,10 @@ otherwise teach the model that storms are harmless.
 **Then why should it work in the rest of the world?**
 I tested it at 400 stations it had never seen, and it was as good there. They were in the USA too, though. Other
 climates are not tested.
+
+**Can it tell whether something on Wikipedia is true or fake?**
+No program can do that reliably. It finds the edits that most need a human check and says why, for example: a new
+editor, a source removed, and a warning of "possible vandalism".
 
 **Why is a new model not used automatically?**
 It can be worse, and anyone can undo an edit on Wikipedia to influence it. So it scores silently first, a person
@@ -142,7 +151,8 @@ millisecond.
 - **An official warning is not the same as danger.** Warnings cover large areas and start early, so some readings under a
   warning look harmless. They count as missed.
 - **The weather test covers eight days in one December.** Heat, hurricanes and tornadoes hardly occur in it.
-- **It does not read the text of Wikipedia edits**, where most bad edits would show. And undone is not always bad.
+- **It does not check facts.** It finds Wikipedia edits that need a look. Whether they are true, a person has to decide.
+  And undone is not always bad.
 - **One instance per stream.** A restart is a short outage.
 
 ## Speed
@@ -164,7 +174,7 @@ Measured in a small cloud container (Intel Xeon 2.3 GHz, one core for the servic
 3. Double-click `start_windows.bat` in the unpacked folder
 
 The first start installs what is needed and takes a few minutes. Then your browser opens with the live weather. For
-Wikipedia, run `start_windows.bat wikipedia` in a terminal.
+Wikipedia, run `start_windows.bat wikipedia` in a terminal. It downloads almost 2 GB at the start and about 300 MB per hour.
 
 ### On Mac and Linux
 
