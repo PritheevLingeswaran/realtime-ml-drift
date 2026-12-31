@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import csv
 import gzip
-import http.client
 import io
 import json
 import math
@@ -76,13 +75,19 @@ WARNING_CODES = set(WARNINGS.values())
 KNOT_KMH = 1.852
 MILE_KM = 1.609344
 INCH_HPA = 33.8639
-# Some countries report "10 km or more" and others up to 16. More than this says nothing.
+# Many countries only report "10 km or more", which one source writes as 6 miles and the other as 6.21. So
+# everything from 6 miles on counts as 10 km.
 FAR_KM = 10.0
+FAR_MILES = 6.0
 WARNINGS_EVERY_S = 180.0
 # Without news about warnings for this long, nothing is learned from new readings.
 WARNINGS_TOO_OLD_S = 1800.0
 ARCHIVE_STEP = timedelta(hours=2)
 FETCH_TIMEOUT_S = 90.0
+# Without history it takes hours until there is enough to compare with, so it is worth more than one try.
+HISTORY_RETRIES_S = (5.0, 20.0, 60.0)
+# A station whose clock is further ahead than this is wrong.
+MAX_AHEAD_S = 300.0
 # While catching up, reports are sent after this many readings. A report about a reading that still waits
 # to be scored is tried again.
 REPORT_EVERY = 10_000
@@ -134,19 +139,22 @@ def kind_of_weather(codes: str) -> str:
         ("fog", ("FG", "BR", "HZ")),
     ):
         # "VC" means nearby and not at the station.
-        if any(sign in part for part in codes.split() if not part.startswith("VC") for sign in signs):
+        here = [part for part in codes.split() if not part.lstrip("+-").startswith("VC")]
+        if any(sign in part for part in here for sign in signs):
             return kind
     return "nothing special"
 
 
 def to_fields(r: Reading, station: Station, learn: bool) -> dict[str, Any] | None:
     """A reading as the fields of the use case. None if it cannot be right."""
-    if not (-90 <= r.temperature_c <= 60 and 0 <= r.wind_kt <= 200 and 25 <= r.pressure_inches <= 33):
+    degrees_are_possible = all(-100 <= t <= 60 for t in (r.temperature_c, r.dew_point_c))
+    if not (degrees_are_possible and 0 <= r.wind_kt <= 200 and 25 <= r.pressure_inches <= 33):
         return None
     # Magnus formula: how much water the air holds, compared with how much it could hold.
     steam = [math.exp(17.625 * t / (243.04 + t)) for t in (r.dew_point_c, r.temperature_c)]
     gust = max(r.wind_kt, r.gust_kt or 0.0)
-    far = FAR_KM if r.visibility_miles is None else min(FAR_KM, r.visibility_miles * MILE_KM)
+    clear = r.visibility_miles is None or not r.visibility_miles < FAR_MILES
+    visibility = FAR_KM if clear else max(0.0, r.visibility_miles * MILE_KM)
     return {
         "event_id": f"{r.station}-{int(r.ts)}",
         "ts": r.ts,
@@ -156,7 +164,7 @@ def to_fields(r: Reading, station: Station, learn: bool) -> dict[str, Any] | Non
         "humidity": round(min(100.0, 100.0 * steam[0] / steam[1]), 1),
         "wind": round(r.wind_kt * KNOT_KMH, 1),
         "gusts": round(min(200.0, gust) * KNOT_KMH, 1),
-        "visibility": round(max(0.0, far), 2),
+        "visibility": round(visibility, 2),
         "pressure": round(r.pressure_inches * INCH_HPA, 1),
         "weather": kind_of_weather(r.weather),
     }
@@ -173,7 +181,10 @@ def _miles(text: str) -> float | None:
 
 def readings_now(content: bytes) -> list[Reading]:
     lines = gzip.decompress(content).decode("utf-8", errors="replace").splitlines()
-    header = next(i for i, line in enumerate(lines) if line.startswith("raw_text,"))
+    header = next((i for i, line in enumerate(lines) if line.startswith("raw_text,")), None)
+    if header is None:
+        # Not StopIteration: from another thread, it would never arrive, and the stream would wait forever.
+        raise ValueError("this is not a file with weather readings")
     out = []
     for r in csv.DictReader(lines[header:]):
         try:
@@ -225,19 +236,28 @@ class Warnings:
             if f"{w['phenomena']}.{w['significance']}" in WARNING_CODES:
                 self.add(w["ugc"], _unix(w["utc_issue"]), _unix(w["utc_expire"]))
 
+    def add_storms(self, content: bytes) -> None:
+        """Warnings of storms, which often last less than an hour."""
+        for w in json.loads(content)["data"]:
+            if f"{w['phenomena']}.{w['significance']}" in WARNING_CODES:
+                for zone in w["ugclist"].split(","):
+                    self.add(zone.strip(), _unix(w["utc_issue"]), _unix(w["utc_expire"]))
+
     def replace_active(self, content: bytes) -> None:
         """Warnings can be cancelled or changed, so the current ones replace those from before."""
         now = time.time()
+        # Read everything first. If the file is broken, the warnings from before must stay as they are.
+        current = [
+            (zone, _unix(p.get("onset") or p.get("effective") or p["sent"]), _unix(p.get("ends") or p["expires"]))
+            for p in (alert["properties"] for alert in json.loads(content)["features"])
+            if p.get("event") in WARNINGS and (p.get("ends") or p.get("expires"))
+            for zone in (p.get("geocode") or {}).get("UGC") or []
+        ]
         for zone, spans in list(self._by_zone.items()):
             # Those that have ended stay for a day, for readings that arrive late.
             self._by_zone[zone] = {(a, min(b, now)) for a, b in spans if a <= now and b > now - 86400}
-        for alert in json.loads(content)["features"]:
-            p = alert["properties"]
-            end = p.get("ends") or p.get("expires")
-            if p.get("event") in WARNINGS and end:
-                start = _unix(p.get("onset") or p.get("effective") or p["sent"])
-                for zone in p.get("geocode", {}).get("UGC", []):
-                    self.add(zone, start, _unix(end))
+        for warning in current:
+            self.add(*warning)
 
 
 class WeatherSource(EventSource):
@@ -266,13 +286,21 @@ class WeatherSource(EventSource):
             return response.read()
 
     def _history(self) -> list[Reading]:
+        form = "%Y-%m-%dT%H:%M:%SZ"
         now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-        moment = now - timedelta(hours=self.cfg.history_hours)
+        moment = start = now - timedelta(hours=self.cfg.history_hours)
         while moment <= now:
-            valid = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-            self._warnings.add_archive(self._fetch(f"{ARCHIVE}/api/1/vtec/county_zone.json?valid={valid}"))
+            self._warnings.add_archive(
+                self._fetch(f"{ARCHIVE}/api/1/vtec/county_zone.json?valid={moment.strftime(form)}")
+            )
             moment += ARCHIVE_STEP
+        # Looking every two hours misses most warnings of thunderstorms and tornadoes.
+        end = now + timedelta(hours=1)
+        during = f"begints={start.strftime(form)}&endts={end.strftime(form)}"
+        self._warnings.add_storms(self._fetch(f"{ARCHIVE}/api/1/vtec/sbw_interval.json?{during}"))
         self._warnings_at = time.monotonic()
+        # And those since the last full hour.
+        self._update_warnings()
         columns = ("tmpf", "dwpf", "sknt", "gust", "vsby", "alti", "wxcodes")
         query = urllib.parse.urlencode(
             [("hours", max(1, round(self.cfg.history_hours))), *(("data", c) for c in columns)]
@@ -282,29 +310,38 @@ class WeatherSource(EventSource):
         content = self._fetch(f"{ARCHIVE}/cgi-bin/request/asos.py?{query}").decode("utf-8", errors="replace")
         return readings_before(content, self._stations)
 
+    def _update_warnings(self) -> None:
+        try:
+            self._warnings.replace_active(self._fetch(WARNINGS_NOW))
+            self._warnings_at = time.monotonic()
+        except Exception as ex:  # noqa: BLE001 - those from before are still known for a while.
+            self._logger.warning("weather_warnings_not_available", error=repr(ex))
+
     def _now(self) -> list[Reading]:
         if time.monotonic() - self._warnings_at >= WARNINGS_EVERY_S:
-            try:
-                self._warnings.replace_active(self._fetch(WARNINGS_NOW))
-                self._warnings_at = time.monotonic()
-            except (OSError, http.client.HTTPException, ValueError, KeyError) as ex:
-                self._logger.warning("weather_warnings_not_available", error=repr(ex))
+            self._update_warnings()
         return sorted(readings_now(self._fetch(READINGS_NOW)), key=lambda r: r.ts)
 
     def events(self, readings: list[Reading]) -> list[tuple[BaseEvent, bool]]:
         """New readings as events, and whether each happened during an official warning."""
         out = []
         warnings_known = time.monotonic() - self._warnings_at < WARNINGS_TOO_OLD_S
+        latest = time.time() + MAX_AHEAD_S
         for r in readings:
             station = self._stations.get(r.station)
-            if station is None or r.ts <= self._newest.get(r.station, 0.0):
+            if station is None or not self._newest.get(r.station, 0.0) < r.ts <= latest:
                 continue
             fields = to_fields(r, station, learn=bool(station.zones) and warnings_known)
             if fields is None:
                 continue
+            try:
+                event = self._event_model(**fields)
+            except ValueError as ex:  # One strange reading must not stop all others.
+                self._logger.warning("weather_reading_not_understood", error=repr(ex))
+                continue
             self._newest[r.station] = r.ts
             warned = fields["learn"] and self._warnings.in_effect(station.zones, r.ts)
-            out.append((self._event_model(**fields), warned))
+            out.append((event, warned))
         return out
 
     async def _send_reports(self) -> None:
@@ -315,16 +352,19 @@ class WeatherSource(EventSource):
 
     async def stream(self) -> AsyncIterator[BaseEvent]:
         fetch = self._history if self.cfg.history_hours > 0 else self._now
+        retries = list(HISTORY_RETRIES_S)
         while True:
             started = time.monotonic()
-            readings: list[Reading] = []
-            try:
-                readings = await asyncio.to_thread(fetch)
-            except (OSError, http.client.HTTPException, ValueError, KeyError, StopIteration) as ex:
-                # Live data is worth more than history, so go on without it.
-                self._logger.warning("weather_not_available", error=repr(ex))
-            events = self.events(readings)
             live = fetch == self._now
+            events: list[tuple[BaseEvent, bool]] = []
+            try:
+                # In another thread, because a whole day of readings would stop the API for seconds.
+                events = await asyncio.to_thread(lambda: self.events(fetch()))  # noqa: B023
+            except Exception as ex:  # noqa: BLE001 - whatever was sent, the next file may be fine.
+                self._logger.warning("weather_not_available", error=repr(ex), history=not live)
+                if not live and retries:
+                    await asyncio.sleep(retries.pop(0))
+                    continue
             pause = SPREAD * self.cfg.poll_seconds / len(events) if live and events else 0.0
             for n, (event, warned) in enumerate(events, 1):
                 yield event
