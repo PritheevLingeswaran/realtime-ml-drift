@@ -6,5 +6,5 @@
       "destination": "https://aviationweather.gov/data/cache/metars.cache.csv.gz"
     }
   ],
-  "git": { "deploymentEnabled": { "live-data": false } }
+  "git": { "deploymentEnabled": { "live-data": false, "live-data-wikipedia": false } }
 }
