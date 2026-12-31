@@ -22,12 +22,12 @@ Kafka is optional: `docker compose --profile kafka up`.
 
 ## The dashboard
 
-Open http://localhost:8000. It shows whether payments look normal, every alert with its reasons, how the
+Open http://localhost:8000. It shows whether events look normal, every alert with its reasons, how the
 model learns from your answers, and how the service is doing. Marking alerts and changing the model need
 the admin key (`change-me` in the demo).
 
-A copy without a service, such as the one on Vercel, plays a recording for each use case (`frontend/demo`) and
-says so. To record them again: `PYTHONPATH=. python scripts/record_demo.py`.
+A copy without a service, such as the one on Vercel, plays recordings of the weather and of Wikipedia (`frontend/demo`)
+and says so. To record them again: `PYTHONPATH=. python scripts/record_demo.py`.
 
 ## Detection results by drift type
 
