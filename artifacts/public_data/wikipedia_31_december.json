@@ -1,0 +1,109 @@
+{
+  "learned_from": {
+    "edits": 86730,
+    "undone": 3384,
+    "from": "2026-12-30 03:00",
+    "until": "2026-12-31 03:00"
+  },
+  "tested_on": {
+    "edits": 36821,
+    "undone": 976,
+    "left_out_because_already_undone": 176,
+    "until": "2026-12-31 13:05"
+  },
+  "newest_editors_first": {
+    "average_precision": 0.17269372871305455,
+    "flagging 1%": {
+      "alerts": 368,
+      "precision": 0.25815217391304346,
+      "recall": 0.09733606557377049
+    },
+    "flagging 5%": {
+      "alerts": 1841,
+      "precision": 0.19500271591526344,
+      "recall": 0.367827868852459
+    }
+  },
+  "anomaly_model": {
+    "average_precision": 0.01929421125646434,
+    "flagging 1%": {
+      "alerts": 368,
+      "precision": 0.02717391304347826,
+      "recall": 0.010245901639344262
+    },
+    "flagging 5%": {
+      "alerts": 1841,
+      "precision": 0.005975013579576317,
+      "recall": 0.011270491803278689
+    }
+  },
+  "learned_without_text": {
+    "average_precision": 0.25389957764295323,
+    "flagging 1%": {
+      "alerts": 368,
+      "precision": 0.39945652173913043,
+      "recall": 0.15061475409836064
+    },
+    "flagging 5%": {
+      "alerts": 1841,
+      "precision": 0.23954372623574144,
+      "recall": 0.45184426229508196
+    }
+  },
+  "learned_model": {
+    "average_precision": 0.30739670141283254,
+    "flagging 1%": {
+      "alerts": 368,
+      "precision": 0.5108695652173914,
+      "recall": 0.19262295081967212
+    },
+    "flagging 5%": {
+      "alerts": 1841,
+      "precision": 0.24388919065725148,
+      "recall": 0.4600409836065574
+    }
+  },
+  "precision_at_1%_with_each_editor_once": {
+    "newest_editors_first": 0.16304347826086957,
+    "learned_without_text": 0.328804347826087,
+    "learned_model": 0.37771739130434784
+  },
+  "gain_from_the_text_95%_range": [
+    0.03392740384615388,
+    0.23257931844888347
+  ],
+  "any_warning_sign": {
+    "share_of_edits": 0.015969148040520357,
+    "precision": 0.20408163265306123,
+    "recall": 0.12295081967213115
+  },
+  "rated_by_both": {
+    "edits": 36435,
+    "wikipedias_own_model": {
+      "average_precision": 0.19952010934646536,
+      "flagging 1%": {
+        "alerts": 364,
+        "precision": 0.2967032967032967,
+        "recall": 0.1111111111111111
+      },
+      "flagging 5%": {
+        "alerts": 1821,
+        "precision": 0.2158154859967051,
+        "recall": 0.404320987654321
+      }
+    },
+    "learned_model": {
+      "average_precision": 0.309102126397088,
+      "flagging 1%": {
+        "alerts": 364,
+        "precision": 0.5164835164835165,
+        "recall": 0.1934156378600823
+      },
+      "flagging 5%": {
+        "alerts": 1821,
+        "precision": 0.24601867105985722,
+        "recall": 0.4609053497942387
+      }
+    }
+  }
+}
