@@ -43,6 +43,7 @@
 - Add `scripts/evaluate_weather.py` and [its results](docs/evaluation_public_data.md).
 - Events can say `learn: false` if nobody can tell whether they were a problem. Use cases can leave out the hour of
   the day with `use_hour: false`. Alerts have `confirmed`, the answer that was reported.
+- In live streams, alerts that nobody reports after a while count as wrong. Precision used to show 100% there.
 - Remove the use cases for logins, machines and the compressor, their recordings, and
   `scripts/evaluate_machine.py`. `payments` stays as the default for tests and benchmarks.
 
