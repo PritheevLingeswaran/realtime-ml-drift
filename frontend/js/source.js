@@ -1,9 +1,10 @@
-// Where the data comes from: the running service, live weather without a service, or a recording.
+// Where the data comes from: the running service, the same live without a service, or a recording.
 //
 // A plain web server (such as the public preview) has these files but no service. It answers 404 on
 // /health, and only then the recording is used. A service that is down never turns into a recording.
 
-import { LiveWeather } from './live.js';
+import { LiveWeather } from './live_weather.js';
+import { LiveWikipedia } from './live_wikipedia.js';
 
 export const RECORDINGS = ['weather', 'wikipedia'];
 
@@ -111,12 +112,10 @@ export async function connect() {
 }
 
 export async function openRecording(name) {
-  if (name === 'weather') {
-    try {
-      return await LiveWeather.open();
-    } catch {
-      // A source does not answer, or the browser is too old. The recording always works.
-    }
+  try {
+    return await { weather: LiveWeather, wikipedia: LiveWikipedia }[name].open();
+  } catch {
+    // A source does not answer, or the browser is too old. The recording always works.
   }
   const recording = await fetch(`demo/${name}.json`);
   if (!recording.ok) throw new Error('neither a service nor a recording was found');
