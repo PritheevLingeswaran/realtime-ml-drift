@@ -178,7 +178,7 @@ function showFacts(s) {
     'Stream': { stopped: source.recorded ? 'Recorded' : `Off, ${words.events} come through the API` }[s.stream_status] ?? capital(s.stream_status),
     [`${capital(words.entities)} being watched`]: whole.format(s.tracked_entities),
     [`Inputs per ${words.event}`]: whole.format(s.features),
-    'Threshold adjusts itself': source.live ? 'Every hour' : s.adaptation_frozen ? 'Paused by hand or overload' : s.drift_active ? 'Paused during the change' : 'Yes',
+    'Threshold adjusts itself': source.live ? 'With each new model' : s.adaptation_frozen ? 'Paused by hand or overload' : s.drift_active ? 'Paused during the change' : 'Yes',
     'Waiting in the queue': whole.format(s.queue_depth),
     [`${capital(words.events)} lost`]: whole.format(s.dropped_events_total),
     'Sent twice, counted once': whole.format(s.duplicate_events_total),
