@@ -32,6 +32,9 @@ It needs internet access and no account. Open http://localhost:8000.
 - Stations outside of the USA are watched, but not learned from (`learn: false` in the event). Nobody tells the service
   about warnings there, and a storm without a warning would teach the model that storms are harmless.
 - If the warnings cannot be fetched for half an hour, nothing is learned until they are back.
+- **"Weather readings have changed"** is about the weather of the world as a whole, compared with the same hour of the first
+  day. It needs one day before it starts. It notices faults, such as temperatures in Fahrenheit, but not a usual change of
+  weather. After some weeks the season will set it off. Then accept the current weather as normal in the dashboard.
 - `scripts/update_weather_stations.py` updates the list of stations and their warning areas.
 
 ## Watch the edits of Wikipedia
