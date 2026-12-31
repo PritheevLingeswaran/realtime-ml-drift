@@ -201,7 +201,7 @@ def test_feedback_that_cannot_be_saved_does_not_stop_the_stream(config: str, mon
         raise FeedbackStoreError("disk full")
 
     monkeypatch.setattr(state.feedback, "label", full)
-    monkeypatch.setattr(runner, "_build_source", lambda _config, report: (Source(report), False))
+    monkeypatch.setattr(runner, "_build_source", lambda _config, report, _last_scored: (Source(report), False))
     asyncio.run(asyncio.wait_for(runner.run_stream_forever(state), 5))
     assert (starts, answers, state.runtime.stream_status) == ([1], [["e1"]], "finished")
 
