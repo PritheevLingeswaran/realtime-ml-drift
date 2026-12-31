@@ -16,6 +16,7 @@ import asyncio
 import hashlib
 import http.client
 import json
+import re
 import time
 import urllib.request
 from collections import OrderedDict, deque
@@ -41,9 +42,15 @@ NUMBERS = {
 CATEGORIES = {"editor_type", "summary", "kind", "text", "warning"}
 IDS = {"page"}
 
+# One odd message must not stop the stream.
+NOT_UNDERSTOOD = (KeyError, TypeError, ValueError, AttributeError)
 READ_TIMEOUT_S = 60.0
 REPORT_EVERY_S = 5.0
 MAX_REMEMBERED_EDITS = 300_000
+MAX_REMEMBERED_REVERTS = 50_000
+# After a restart, this much before the last scored edit is read again. All of the history would be almost 2 GB.
+# In a test, some edits arrived up to half an hour late.
+READ_AGAIN_S = 3600.0
 # Tags that arrive later than this after the edit are not used. In a test they came after 2 seconds, and 90%
 # within 7. Later ones often say what happened to the edit, and nobody knows that when it is scored.
 TAGS_WITHIN_S = 20.0
@@ -71,14 +78,20 @@ WARNINGS = {
     "possible vandalism": "possible vandalism",
     "possible libel or vandalism": "possible vandalism",
     "possible unexplained content removal": "text removed without a reason",
+    "blanking": "text removed without a reason",
     "Section blanking": "text removed without a reason",
+    "possible link spam": "possible advertising",
+    "non-English content": "not in English",
+    "possibly inaccurate edit summary": "misleading summary",
     "references removed": "sources removed",
     "possible birth or death date change": "personal data changed",
     "changing height or weight": "personal data changed",
+    "removal of Category:Living People": "personal data changed",
     "possible unreferenced addition to BLP": "claim about a living person without a source",
     "self-published-blog": "weak source",
     "self-published source": "weak source",
     "deprecated source": "weak source",
+    "possible AI-generated citations": "weak source",
     "editcheck-tone": "promotion or opinion",
     "editcheck-references-shown": "asked for a source while writing",
     "editcheck-references": "asked for a source while writing",
@@ -106,7 +119,7 @@ def _text(counts: dict[str, dict[str, int]]) -> str:
         return "new text with a source" if number("reference", "inserted") else "new text without a source"
     if number("sentence", "removed"):
         return "text removed"
-    if number("sentence", "modified") or number("word", "modified") or number("word", "inserted"):
+    if number("sentence", "modified") or any(number("word", how) for how in ("inserted", "modified", "removed")):
         return "wording changed"
     return "no text changed"
 
@@ -153,7 +166,8 @@ def to_fields(change: dict[str, Any], tags: Iterable[str] = ()) -> dict[str, Any
     delta = ((change.get("delta") or {}).get("revision") or {}).get("rendering") or {}
     counts = (delta.get("features") or {}).get("counts") or {}
     if revision.get("revert"):
-        kind = "undoes others"
+        own = "editor" in before and before["editor"].get("user_text") == performer.get("user_text")
+        kind = "undoes own edit" if own else "undoes others"
     else:
         kind = "minor change" if revision.get("is_minor_edit") else "change"
     return {
@@ -184,12 +198,16 @@ class UndoneEdits:
     def __init__(self) -> None:
         self._seen: OrderedDict[int, tuple[int, str]] = OrderedDict()  # revision: page, editor
         self._by_page: dict[int, list[int]] = {}
+        # page: versions that were restored, by which later version, and by whom
+        self._reverts: OrderedDict[int, list[tuple[int, int, str]]] = OrderedDict()
 
-    def remember(self, change: dict[str, Any]) -> None:
+    def remember(self, change: dict[str, Any]) -> bool:
+        """Returns whether it is already known to be undone. Edits can arrive after the one that undid them."""
         revision, page = int(change["revision"]["rev_id"]), int(change["page"]["page_id"])
         if revision in self._seen:
-            return
-        self._seen[revision] = (page, _editor(change))
+            return False
+        editor = _editor(change)
+        self._seen[revision] = (page, editor)
         self._by_page.setdefault(page, []).append(revision)
         if len(self._seen) > MAX_REMEMBERED_EDITS:
             old, (old_page, _) = self._seen.popitem(last=False)
@@ -198,22 +216,32 @@ class UndoneEdits:
                 self._by_page[old_page] = rest
             else:
                 del self._by_page[old_page]
+        return any(a < revision < b and editor != by for a, b, by in self._reverts.get(page, ()))
 
     def undone_by(self, change: dict[str, Any]) -> list[str]:
         """Editors who undo their own edits are not counted: they only changed their mind."""
         revert = (change.get("revision") or {}).get("revert")
         if not revert or not _is_article(change):
             return []
+        page, editor, this = int(change["page"]["page_id"]), _editor(change), int(change["revision"]["rev_id"])
         restored = revert.get("rev_original_id")
         if restored is None:
-            return []
-        editor, this = _editor(change), int(change["revision"]["rev_id"])
+            # A single older edit was taken back, and later ones stayed. Only the edit summary says which.
+            named = re.search(r"Special:Diff/(\d+)", str(change["revision"].get("comment") or ""))
+            seen = self._seen.get(int(named[1])) if named else None
+            return [named[1]] if named and seen and seen[0] == page and seen[1] != editor else []
         # The page is again as it was in that version, so everything in between was undone.
-        return [
-            str(r)
-            for r in self._by_page.get(int(change["page"]["page_id"]), [])
-            if int(restored) < r < this and self._seen[r][1] != editor
-        ]
+        self._reverts.setdefault(page, []).append((int(restored), this, editor))
+        self._reverts.move_to_end(page)
+        if len(self._reverts) > MAX_REMEMBERED_REVERTS:
+            self._reverts.popitem(last=False)
+        undone = {r for r in self._by_page.get(page, []) if int(restored) < r < this and self._seen[r][1] != editor}
+        # The version before this one was undone in any case. This also works for edits from before a restart.
+        before = (change.get("prior_state") or {}).get("revision") or {}
+        by_someone_else = before.get("editor") and _editor({"performer": before["editor"]}) != editor
+        if by_someone_else and int(restored) < int(before["rev_id"]) < this:
+            undone.add(int(before["rev_id"]))
+        return [str(r) for r in sorted(undone)]
 
 
 class Tags:
@@ -244,6 +272,7 @@ class WikipediaSource(EventSource):
         event_model: type[BaseEvent],
         report: Report,
         open_stream: Callable[[str, str], Any] | None = None,
+        last_scored: float | None = None,
     ) -> None:
         self.cfg = cfg
         self._event_model = event_model
@@ -253,9 +282,12 @@ class WikipediaSource(EventSource):
         self._tags = Tags()
         # Edits that wait for their tags: when they arrived here, until when tags count, and the edit.
         self._held: deque[tuple[float, float, dict[str, Any]]] = deque()
+        self._tags_are_late = False
         self._waiting: dict[str, int] = {}  # event id: tries left
         self._reported_at = 0.0
         start = datetime.now(UTC) - timedelta(hours=cfg.history_hours)
+        if last_scored is not None:
+            start = max(start, datetime.fromtimestamp(last_scored - READ_AGAIN_S, UTC))
         self._last = {EDITS: start, TAGS: start}
         self._logger = structlog.get_logger()
 
@@ -284,7 +316,7 @@ class WikipediaSource(EventSource):
             try:
                 change = json.loads(line)
                 moment = datetime.fromisoformat(change["meta"]["dt"])
-            except (ValueError, KeyError, TypeError):
+            except NOT_UNDERSTOOD:
                 self._logger.warning("wikipedia_line_not_understood")
                 continue
             if change["meta"].get("domain") != "canary":  # Test messages of the operators.
@@ -318,7 +350,7 @@ class WikipediaSource(EventSource):
             for change in changes:
                 try:
                     self._tags.add(change)
-                except (KeyError, TypeError, ValueError) as ex:
+                except NOT_UNDERSTOOD as ex:
                     self._logger.warning("wikipedia_tags_not_understood", error=repr(ex))
 
     def _hold(self, change: dict[str, Any]) -> None:
@@ -326,15 +358,19 @@ class WikipediaSource(EventSource):
             if _is_article(change):
                 tags_until = _seconds(change["revision"]["rev_dt"]) + TAGS_WITHIN_S
                 self._held.append((time.monotonic(), tags_until, change))
-        except (KeyError, TypeError, ValueError) as ex:
+        except NOT_UNDERSTOOD as ex:
             self._logger.warning("wikipedia_edit_not_understood", error=repr(ex))
 
     def _ready(self) -> Iterator[dict[str, Any]]:
         """Edits whose tags have arrived, or that have waited long enough."""
         while self._held:
             arrived, tags_until, change = self._held[0]
-            if self._tags.until < tags_until and time.monotonic() - arrived < MAX_WAIT_S:
+            late = self._tags.until < tags_until
+            if late and time.monotonic() - arrived < MAX_WAIT_S:
                 return
+            if late and not self._tags_are_late:
+                self._logger.warning("wikipedia_tags_missing", waited_seconds=MAX_WAIT_S)
+            self._tags_are_late = late
             self._held.popleft()
             yield change
 
@@ -349,12 +385,13 @@ class WikipediaSource(EventSource):
                         fields = to_fields(change, self._tags.take(int(change["revision"]["rev_id"])))
                         event = None if fields is None else self._event_model(**fields)
                         undone = self._undone.undone_by(change)
-                    except (KeyError, TypeError, ValueError) as ex:
+                        if event is not None and self._undone.remember(change):
+                            undone.append(event.event_id)
+                    except NOT_UNDERSTOOD as ex:
                         self._logger.warning("wikipedia_edit_not_understood", error=repr(ex))
                         continue
                     self._waiting.update(dict.fromkeys(undone, REPORT_TRIES))
                     if event is not None:
-                        self._undone.remember(change)
                         yield event
                 await self._send_reports()
         finally:
