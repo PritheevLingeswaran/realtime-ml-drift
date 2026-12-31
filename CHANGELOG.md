@@ -37,6 +37,11 @@
 - Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
+### Live public website
+- https://realtime-ml-drift.vercel.app shows the weather live, without a server. GitHub trains the model every hour, and the
+  browser fetches and scores new readings about once a minute. See [the demo page](docs/demo.md#the-public-website).
+- Values between -0.5 and 0 no longer read "-0".
+
 ### What happened to the text of Wikipedia edits
 - Edits now say how many words and sources were added or removed, and which warning signs the filters of Wikipedia
   saw. In tests on two days, 51% and 42% of the flagged ones were undone, compared with 40% and 36% without this.

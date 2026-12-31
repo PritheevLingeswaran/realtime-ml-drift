@@ -26,7 +26,25 @@ Open http://localhost:8000. It shows whether events look normal, every alert wit
 model learns from your answers, and how the service is doing. Marking alerts and changing the model need
 the admin key (`change-me` in the demo).
 
-A copy without a service, such as the one on Vercel, plays recordings of the weather and of Wikipedia (`frontend/demo`)
+## The public website
+
+https://realtime-ml-drift.vercel.app has no server, and shows the weather live anyway:
+
+1. Every hour, `.github/workflows/live.yml` runs `scripts/publish_live.py`. It scores the last 24 hours, trains the model on
+   official warnings, and packs the model and the averages of each station into one file on the branch `live-data`.
+2. The page (`frontend/js/live.js`) loads that file, about 0.4 MB, and the readings since then.
+3. About once a minute it fetches new readings and scores them in the browser. `tests/test_live_page.py` checks that the scores,
+   alerts and reasons are the same as those of the service.
+
+- The newest readings come from aviationweather.gov, passed on by Vercel (`frontend/vercel.json`). If that fails, the page uses
+  the archive of Iowa State University, which is some minutes behind. If the model is missing or older than 12 hours,
+  it plays the recording.
+- The threshold and the drift score are those of the last hourly run. Averages can go back an hour or two more than a day.
+- GitHub can start the hourly run late, and stops it after 60 days without activity in the repository. It then has to be
+  switched on again under Actions.
+- `live-data` holds a single commit that is replaced every time.
+
+A copy without a service, such as the one on Vercel, plays recordings of the weather and of Wikipedia (`frontend/demo`) if there is nothing live
 and says so. To record them again: `PYTHONPATH=. python scripts/record_demo.py`.
 
 ## Detection results by drift type
