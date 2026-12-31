@@ -1,0 +1,31 @@
+# Watch the weather of the world live:
+#   PYTHONPATH=. python scripts/run_all.py --config configs/live_weather.yaml
+app:
+  env: live
+
+use_case: weather
+
+streaming:
+  source: weather
+  idempotency:
+    # A restart reads the last 24 hours again, about 210,000 readings. If fewer were remembered, the oldest
+    # would count as new and push out the next ones, and so on: every reading would be counted twice.
+    dedupe_cache_size: 400000
+  weather:
+    # Start this many hours in the past, so that the model has something to learn from.
+    history_hours: 24
+    poll_seconds: 60
+
+feedback:
+  label_delay_seconds: 600
+
+shadow_model:
+  # Stations send 20 to 300 readings per minute, so this takes between 5 and 40 minutes.
+  min_shadow_events: 1000
+
+api:
+  start_background_stream: true
+
+state:
+  snapshot:
+    path: data/processed/state/weather.json
