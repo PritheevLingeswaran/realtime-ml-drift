@@ -1,0 +1,35 @@
+# Edits of Wikipedia as the public website sees them. A browser cannot follow the large streams, only the list of
+# recent changes, which does not say how many words and sources changed. Apart from that, it is the same as
+# wikipedia.yaml. Used by scripts/publish_live_wikipedia.py.
+events:
+  words:
+    event: edit
+    events: edits
+    entity: editor
+    entities: editors
+    problem: undone edit
+    problems: undone edits
+    confirm: Bad edit
+    deny: Good edit
+  link: "https://en.wikipedia.org/w/index.php?diff={event_id}"
+  numbers:
+    added: {label: added text, plural: amounts of added text, unit: bytes, min: 0, decimals: 0}
+    removed: {label: removed text, plural: amounts of removed text, unit: bytes, min: 0, decimals: 0}
+    page_size: {label: page size, plural: page sizes, unit: bytes, min: 0, decimals: 0, follow: []}
+    edits_before: {label: edits ever made by this editor, plural: numbers of earlier edits, min: 0, decimals: 0, follow: []}
+    account_age: {label: account age, plural: account ages, unit: days, min: 0, decimals: 0, follow: []}
+  categories:
+    editor_type: {label: kind of editor, plural: kinds of editors, values: [registered, temporary]}
+    summary: {label: edit summary, plural: kinds of edit summaries, values: [none, section only, written]}
+    kind: {label: kind of edit, plural: kinds of edits, values: [change, minor change, undoes an edit]}
+    warning: {label: warning sign, plural: warning signs, highlight: true, values: [none, possible vandalism, text removed without a reason, possible advertising, not in English, misleading summary, sources removed, personal data changed, claim about a living person without a source, weak source, promotion or opinion, asked for a source while writing, copied text]}
+  ids:
+    page: {label: page, plural: pages}
+  use_hour: false
+
+feature_engineering:
+  window_seconds: 3600
+
+drift:
+  raw_inputs: {enabled: false}
+  small_drift: {enabled: false}
