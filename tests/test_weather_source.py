@@ -234,3 +234,33 @@ def test_a_restart_does_not_count_the_last_day_twice() -> None:
     # 207,000 readings arrived on 31 December 2026. All of them come again after a restart.
     per_day = 207_000 * cfg["weather"]["history_hours"] / 24
     assert cfg["idempotency"]["dedupe_cache_size"] > 1.5 * per_day
+
+
+def test_new_readings_do_not_come_all_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    now, slept = time.time(), []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    monkeypatch.setattr(weather.asyncio, "sleep", sleep)
+
+    def fetch(url: str) -> bytes:
+        rows = [("KORD", now - 60, "5", "10"), ("VOMM", now - 50, "30", "5")]
+        return b'{"features": []}' if url == weather.WARNINGS_NOW else _live_file(*rows)
+
+    async def run() -> None:
+        cfg = WeatherConfig(history_hours=0, poll_seconds=60)
+        stream = WeatherSource(cfg, CASE.event_model(), _Reports(), fetch, STATIONS).stream()
+        await anext(stream)
+        await anext(stream)
+        assert slept == [24.0]  # Two readings within 48 of 60 seconds.
+        await stream.aclose()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("live", ["weather", "wikipedia"])
+def test_live_streams_count_unreported_alerts_as_wrong(live: str) -> None:
+    state = build_state(f"configs/live_{live}.yaml", allow_restore=False)
+    assert state.feedback.cfg.problems_report_themselves is True
+    assert build_state("configs/demo.yaml", allow_restore=False).feedback.cfg.problems_report_themselves is False
