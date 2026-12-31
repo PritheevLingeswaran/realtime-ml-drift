@@ -1,15 +1,12 @@
 """Record the service for the public copy of the dashboard, which has no service behind it.
 
-    PYTHONPATH=. python scripts/record_demo.py            # or only some of them
+    PYTHONPATH=. python scripts/record_demo.py            # or only one of them
 
-The real service scores the events of each use case, and all figures in a recording are its own
-answers. In each one, problems are reported right away and a model that learned from the reports takes
-over. In all but the last, something changes later. Where the events come from:
-- payments: simulated by others, see docs/evaluation_public_data.md
-- logins: invented here, see invent_logins
-- machines: real sensor data of a metro compressor with a real air leak, see evaluate_machine.py
-- wikipedia: real edits, collected by evaluate_wikipedia.py. Names are left out and figures about
-  editors are rounded, so that the recording points at nobody. Without that file, this one is left out
+The real service scores real events, and all figures in a recording are its own answers. Problems are
+reported right away, and a model that learned from the reports takes over. Where the events come from:
+- weather: readings and official warnings of the last 24 hours, downloaded when this script runs
+- wikipedia: edits collected by evaluate_wikipedia.py. Names are left out and figures about editors are
+  rounded, so that the recording points at nobody
 """
 
 from __future__ import annotations
@@ -17,24 +14,23 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import random
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
 
-from scripts import evaluate_machine
-from scripts.evaluate_public_data import fetch, load_cards
 from scripts.evaluate_wikipedia import DATA as WIKIPEDIA_DATA
 from scripts.evaluate_wikipedia import load as load_wikipedia
 from src.api.app import create_app
 from src.schemas.event_schema import BaseEvent
 from src.schemas.use_case import UseCase
 from src.streaming.runner import process_events_batch
+from src.streaming.weather_source import WeatherConfig, WeatherSource
 from src.utils.config import load_yaml
 
 ADMIN = {"x-api-key": "recording", "x-admin-actor": "recording"}
@@ -59,70 +55,13 @@ class Story:
     about: str
     use_case: str
     events: Callable[[UseCase], tuple[list[Labelled], list[Labelled]]]  # before and during the recording
-    settings: dict[str, Any] = field(default_factory=dict)
-    accept_current: bool = False  # Compare with the days just before the recording.
 
 
-def payments(_case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
-    warm_up, shown, double_at = 60_000, 240 * FRAMES, 240 * 52
-    cards: dict[str, str] = {}
-    events = []
-    for n, (e, fraud) in enumerate(load_cards(fetch("cards"), "dev")[: warm_up + shown]):
-        # The names in the data are invented, but look real.
-        card = cards.setdefault(e.entity_id, f"card {len(cards) + 1:04d}")
-        factor = 2.0 if n >= warm_up + double_at else 1.0
-        events.append((e.model_copy(update={"entity_id": card, "amount": round(e.amount * factor, 2)}), bool(fraud)))
-    return events[:warm_up], events[warm_up:]
-
-
-def invent_logins(case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
-    """People with habits, and one login in 200 by someone who stole a password."""
-    rng = random.Random(1)
-    event_model = case.event_model()
-    countries, methods = ["US", "IN", "GB", "DE"], ["password", "code", "passkey"]
-    users = [
-        {"country": rng.choice(countries), "method": rng.choice(methods), "device": rng.choice(["ios", "android", "desktop"])}
-        for _ in range(2000)
-    ]
-    warm_up, shown, wave_at = 40_000, 240 * FRAMES, 240 * 52
-    ts = 1_793_577_600.0  # 2 November 2026
-    events = []
-    for n in range(warm_up + shown):
-        ts += rng.expovariate(6000 / 86400)
-        u = rng.randrange(len(users))
-        user = users[u]
-        stolen = rng.random() < 0.005
-        travels, new_device = rng.random() < 0.02, rng.random() < 0.03
-        failed = min(6, int(rng.expovariate(2.2)))
-        if stolen:
-            failed = rng.choice([0, 1, 2, 3, 4, 5])
-        elif n >= warm_up + wave_at and rng.random() < 0.35:
-            failed += rng.choice([2, 3, 4])  # After a change of the login page, many people mistype.
-        unknown = stolen or new_device
-        event = event_model(
-            event_id=f"login-{n}",
-            ts=ts,
-            entity_id=f"user {u + 1:04d}",
-            failed_attempts=failed,
-            country=rng.choice(countries) if stolen or travels else user["country"],
-            method="password" if stolen else user["method"],
-            device_type="desktop" if stolen and rng.random() < 0.8 else user["device"],
-            device_id=f"device-{rng.randrange(10**6)}" if unknown else f"device-{u}",
-            ip_address=f"ip-{rng.randrange(10**6)}" if unknown or travels or rng.random() < 0.2 else f"ip-{u}",
-        )
-        events.append((event, stolen))
-    return events[:warm_up], events[warm_up:]
-
-
-def machines(case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
-    start, end = evaluate_machine.unix("2020-05-31 00:00"), evaluate_machine.unix("2020-06-07 14:00")
-    periods = [(evaluate_machine.unix(a), evaluate_machine.unix(b)) for a, b in evaluate_machine.FAILURES]
-    events = [
-        (e, any(a <= e.ts <= b for a, b in periods))
-        for e in evaluate_machine.load(fetch("metro"), case)
-        if e.ts <= end
-    ]
-    return [x for x in events if x[0].ts < start], [x for x in events if x[0].ts >= start]
+def weather(case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
+    source = WeatherSource(WeatherConfig(history_hours=24), case.event_model(), None)  # type: ignore[arg-type]
+    labelled = source.events(source._history())
+    shown = len(labelled) // 6  # The last four hours.
+    return labelled[:-shown], labelled[-shown:]
 
 
 def wikipedia(case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
@@ -142,26 +81,12 @@ def wikipedia(case: UseCase) -> tuple[list[Labelled], list[Labelled]]:
 
 
 STORIES = {
-    "payments": Story(
-        about=INTRO + "The card payments are simulated, and frauds are reported from the labels in that data. "
-        "Partway through, a model that learned from those reports takes over. Later all amounts double.",
-        use_case="payments",
-        events=payments,
-        settings={"feature_engineering": {"window_seconds": 86400}, "drift": {"raw_inputs": {"cycle": "day"}}},
-    ),
-    "logins": Story(
-        about=INTRO + "The logins are invented, with some stolen accounts among them. Partway through, a model "
-        "that learned from reported cases takes over. Later many people mistype their password.",
-        use_case="logins",
-        events=invent_logins,
-    ),
-    "machines": Story(
-        about=INTRO + "The readings are real: a compressor on a metro train in Porto (MetroPT-3, CC BY 4.0). A "
-        "model that learned from two earlier air leaks takes over, and then a new leak starts.",
-        use_case="air_compressor",
-        events=machines,
-        settings={"feature_engineering": {"window_seconds": 3600}},
-        accept_current=True,
+    "weather": Story(
+        about=INTRO + f"The readings are real, from stations all over the world on {datetime.now(UTC):%d %B %Y}. "
+        "Partway through, a model takes over that learned from official warnings in the USA. For your safety, "
+        "follow official warnings and not this page.",
+        use_case="weather",
+        events=weather,
     ),
     "wikipedia": Story(
         about=INTRO + "The edits are real, from English Wikipedia on 30 December 2026, without names. Partway "
@@ -186,7 +111,7 @@ class Recorder:
             batch = [e for e, _ in part]
             out = asyncio.run(process_events_batch(service, batch, source="api", ingest_wall_ts=now))
             for (e, problem), o in zip(part, out, strict=True):
-                if o["status"] == "scored" and (problem or o["is_anomaly"]):
+                if e.learn and o["status"] == "scored" and (problem or o["is_anomaly"]):
                     labels.append({"event_id": e.event_id, "is_problem": problem})
         for i in range(0, len(labels), 1000):
             answer = self.client.post("/feedback", json={"labels": labels[i : i + 1000]}, headers=ADMIN)
@@ -206,7 +131,7 @@ def record(name: str) -> dict[str, Any]:
     case = UseCase.model_validate(load_yaml(f"configs/use_cases/{story.use_case}.yaml")["events"])
     before, shown = story.events(case)
     with tempfile.NamedTemporaryFile("w", suffix=".yaml") as f:
-        json.dump({**SETTINGS, **story.settings, "use_case": story.use_case}, f)
+        json.dump({**SETTINGS, "use_case": story.use_case}, f)
         f.flush()
         app = create_app(f.name)
     frames = []
@@ -215,8 +140,6 @@ def record(name: str) -> dict[str, Any]:
         # In parts, because the service only remembers so many events, and reports come after them.
         for i in range(0, len(before), 10_000):
             recorder.send(before[i : i + 10_000])
-        if story.accept_current:
-            recorder.admin("refresh_reference")
         seen = {a["event_id"] for a in recorder.get("/alerts")}
         for n in range(FRAMES):
             if n == TRAIN_AT:
