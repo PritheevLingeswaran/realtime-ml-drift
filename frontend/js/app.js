@@ -221,6 +221,10 @@ function severityMark(a) {
   return h('span', { className: 'sev' }, icon, capital(level(a)));
 }
 
+// The value of a field that should catch the eye, such as a warning sign. The first value means "nothing".
+const highlights = (a) => Object.entries(a.metadata ?? {})
+  .filter(([k, v]) => useCase.categories[k]?.highlight && v !== useCase.categories[k].values[0]);
+
 const mainReason = (a) => capital(a.reasons[0]?.text ?? a.reason.replaceAll('_', ' '));
 
 function matching() {
@@ -234,7 +238,7 @@ function showAlerts() {
     const more = a.reasons.length > 1 ? `and ${plural(a.reasons.length - 1, 'more reason')}` : '';
     const button = h('button', { 'data-event': a.event_id },
       h('b', {}, mainReason(a)), h('time', {}, when(a.ts)),
-      h('small', {}, [a.entity_id.split('|')[0], more].filter(Boolean).join(', ')),
+      h('small', {}, ...highlights(a).map(([, v]) => h('mark', {}, capital(v))), [a.entity_id.split('|')[0], more].filter(Boolean).join(', ')),
       answer === undefined ? severityMark(a) : h('small', { className: answer ? 'bad' : 'fine' }, answer ? words.confirm : words.deny));
     if (a.event_id === selected?.event_id) button.setAttribute('aria-current', 'true');
     return h('li', {}, button);
@@ -274,7 +278,8 @@ function showDetail() {
     $('detail').replaceChildren(h('h3', {}, 'No alert selected'), h('p', { className: 'lead' }, `When ${words.events} are flagged, you see here what made them stand out.`));
     return;
   }
-  const facts = Object.entries(a.metadata ?? {}).filter(([, v]) => v !== 'unknown')
+  const shown = highlights(a);
+  const facts = Object.entries(a.metadata ?? {}).filter(([k, v]) => v !== 'unknown' && !shown.some(([name]) => name === k))
     .map(([k, v]) => `${useCase.categories[k]?.label ?? k}: ${String(v).replaceAll('_', ' ')}`);
   const answer = answerTo(a);
   const answering = answer === undefined && a.learn === false
@@ -287,7 +292,7 @@ function showDetail() {
     : [h('p', { className: 'done' }, `${answers.has(a.event_id) ? 'Your answer' : `Reported as ${words.problem}`}: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
   $('detail').replaceChildren(
     h('h3', {}, `Why ${a.entity_id.split('|')[0]} was flagged`),
-    h('div', { className: 'meta' }, severityMark(a), ...facts.map((f) => h('span', {}, f)),
+    h('div', { className: 'meta' }, severityMark(a), ...shown.map(([k, v]) => h('mark', {}, `${capital(useCase.categories[k].label)}: ${v}`)), ...facts.map((f) => h('span', {}, f)),
       h('span', {}, when(a.ts)), h('span', {}, `score ${a.score.toFixed(3)}, flagged above ${a.threshold.toFixed(3)}`)),
     a.reasons.length
       ? h('ul', { className: 'reasons' }, ...a.reasons.map(reasonItem))
