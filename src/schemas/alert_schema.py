@@ -16,6 +16,8 @@ class Alert(BaseModel):
     reason: str
     # The same reasons one by one, most important first, see src/models/explain.py.
     reasons: list[dict[str, Any]] = Field(default_factory=list)
+    # false: nobody can say whether it was a real problem, so the dashboard does not ask.
+    learn: bool = True
     # What someone said about it later: True for a real problem, None if nobody has.
     confirmed: bool | None = None
     drift_state: dict[str, Any] = Field(default_factory=dict)
