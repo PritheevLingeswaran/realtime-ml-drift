@@ -209,14 +209,15 @@ class WikipediaSource(EventSource):
                     for change in self._changes(lines):
                         try:
                             fields = to_fields(change)
+                            event = None if fields is None else self._event_model(**fields)
                             undone = self._undone.undone_by(change)
                         except (KeyError, TypeError, ValueError) as ex:
                             self._logger.warning("wikipedia_edit_not_understood", error=repr(ex))
                             continue
                         self._waiting.update(dict.fromkeys(undone, REPORT_TRIES))
-                        if fields is not None:
+                        if event is not None:
                             self._undone.remember(change)
-                            yield self._event_model(**fields)
+                            yield event
                         wait = 1.0
                     await self._send_reports()
                 # The server ends every connection after a while. Then it goes on where it stopped.
