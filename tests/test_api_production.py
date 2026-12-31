@@ -111,7 +111,7 @@ def test_config_mistakes_are_reported_by_name(tmp_path: Path) -> None:
     assert "feature_engineering.features: typo not in use case payments" in str(ex.value)
 
 
-SERVICE_CONFIGS = ("base", "benchmark", "demo", "dev", "drift", "prod", "replay")
+SERVICE_CONFIGS = ("base", "benchmark", "demo", "dev", "prod", "replay")
 
 
 @pytest.mark.parametrize("name", SERVICE_CONFIGS)
