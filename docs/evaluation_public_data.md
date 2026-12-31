@@ -11,8 +11,8 @@ PYTHONPATH=. python scripts/evaluate_public_data.py retail --inject
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --unknown-kinds
 PYTHONPATH=. python scripts/evaluate_fraud_model.py --reported 0.4
 PYTHONPATH=. python scripts/evaluate_real_fraud.py
-PYTHONPATH=. python scripts/evaluate_machine.py
 PYTHONPATH=. python scripts/evaluate_wikipedia.py     # collects 36 hours of edits first
+PYTHONPATH=. python scripts/evaluate_weather.py --days 9     # collects past days first
 ```
 
 Files are downloaded to `data/external` (not part of this repository) and checked against a known
@@ -23,7 +23,6 @@ hash. Raw results are in `artifacts/public_data`.
 | `cards` | 1 million card payments with fraud labels, **simulated** by Sparkov, a generator made by others. From a copy of Kaggle `kartik2112/fraud-detection` | Fraud alerts and drift |
 | `ulb` | 284,807 **real** European card payments over two days in 2013, from Université Libre de Bruxelles. No card ids. 492 are fraud | [Real fraud](#real-fraud), and false drift alarms on amounts |
 | `retail` | 36,975 **real** orders of a British online shop over two years, without guests and cancellations. [UCI Online Retail II](https://doi.org/10.24432/C5CG6D) by Daqing Chen, CC BY 4.0 | False drift alarms |
-| `metro` | 1.5 million **real** sensor readings of one compressor on a metro train in Porto, February to August 2020, with four reported air leaks. [UCI MetroPT-3](https://archive.ics.uci.edu/dataset/791/metropt+3+dataset), CC BY 4.0 | [A machine](#a-machine) |
 
 There is no result for real fraud *with card ids*. The best public dataset for that, IEEE-CIS, needs a
 Kaggle login and acceptance of its rules.
@@ -123,33 +122,36 @@ What this shows:
 What it does not show: whether *this service's* features about a card's history are good enough for real
 fraud. That needs real data with card ids. Two days in 2013 also say nothing about how fast fraud changes.
 
-## A machine
+## Weather of the world
 
-Does the same service work for something that is not a payment? `configs/use_cases/air_compressor.yaml`
-describes the sensors, and nothing else was changed: the model settings are the ones chosen for payments.
-One reading per minute was used. The models learned from everything before 15 May, which includes one air
-leak (1,443 readings). They were tested once on the 15 weeks after it, with three more leaks. Both flag the
-same number of readings, 3%:
+Does the service recognise dangerous weather? The answers are the official warnings and advisories of the National
+Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. The models learned from five days (23 to
+27 December 2026) at 800 random stations: 195,668 readings, 12,461 of them during a warning. They were tested once on 28 to
+30 December, at the same stations and at 400 others that they had never seen. Model settings are those chosen for payments.
 
-| 15 May to 31 August, 124,602 readings | Anomaly model | Learned model |
-| --- | --- | --- |
-| Precision: flagged readings that belong to a leak | 4% | 70% |
-| Recall: readings during a leak that are flagged | 4% | 77% |
-| Average precision | 0.07 | 0.74 |
-| Days per week with a false alert | 6.5 | 0.1 |
-| Leak of 29 May, 6 hours | | first alert after 30 minutes |
-| Leak of 5 June, 2 days | | first alert after 51 minutes |
-| Leak of 15 July, 4 hours | | **missed**, no reading flagged |
+| | Anomaly model | Strongest gusts first | Learned model |
+| --- | --- | --- | --- |
+| **Same stations**: 116,154 readings, 6.2% during a warning | | | |
+| Average precision | 0.22 | 0.12 | **0.31** |
+| Flagging 1%: precision | 25% | 32% | **64%** |
+| Flagging 1%: recall | 4% | 5% | **10%** |
+| Flagging 5%: precision | 21% | 24% | **34%** |
+| Flagging 5%: recall | 17% | 19% | **28%** |
+| **Stations never seen**: 58,182 readings, 6.9% during a warning | | | |
+| Average precision | 0.26 | 0.18 | **0.34** |
+| Flagging 1%: precision | 40% | 49% | **70%** |
+| Flagging 1%: recall | 6% | 7% | **10%** |
+| Flagging 5%: precision | 24% | 30% | **38%** |
+| Flagging 5%: recall | 18% | 22% | **27%** |
 
-The anomaly model flags something almost every day, so its hits during a leak mean nothing.
-
-- All four problems are air leaks. A failure of another kind would be new to the model.
-- This is one machine. It says nothing about learning from one machine for another.
-- "Within an hour" counts from the start that the operator reported, which may be later than the real one.
-
-**The drift alarm was no use here.** In February and March, two months without a failure, it was on for 67% to
-93% of the time with the three settings tried. One machine wanders with load, weather and wear, and there are no
-others to even that out. So it is off for this use case.
+- **What it learned is not tied to a place.** It does as well at stations it has never seen. They are in the USA too,
+  so this says little about other climates.
+- **Most readings under a warning are not flagged.** Warnings cover large areas and start hours early, so many of
+  those readings are harmless. That limits every method here.
+- **Eight days of one December** contain hardly any heat, hurricanes or tornadoes.
+- The hour of the day is no input. In a first version with one day of data, it was the main reason for alerts: the model
+  had remembered when it had been foggy. That was changed before this test was run.
+- Advisories were added before the test too, because warnings alone covered only 0.1% of the readings of one day.
 
 ## Live edits of Wikipedia
 
