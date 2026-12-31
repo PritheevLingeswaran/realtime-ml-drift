@@ -15,6 +15,8 @@ streaming:
 feedback:
   # Most bad edits are undone within this time. Newer edits are not learned from yet.
   label_delay_seconds: 7200
+  # The stream says which edits were undone. So an alert was wrong if the edit is still there after that time.
+  problems_report_themselves: true
 
 shadow_model:
   # About 40 edits arrive per minute, so this takes a quarter of an hour.
