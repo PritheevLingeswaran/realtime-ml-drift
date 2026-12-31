@@ -163,39 +163,47 @@ Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. The 
 ## Live edits of Wikipedia
 
 Which edits of English Wikipedia will be undone? The data is the public streams that `configs/live_wikipedia.yaml`
-also follows live. The models learned from 24 hours (30 December 2026, 3:00 to 3:00, 86,730 edits), using only
-what was known at the end of them: 3,352 of the edits had been undone by then. They were tested on the next ten hours,
-36,997 edits, of which 1,142 (3.1%) were undone by someone else later. Inputs were chosen on 29 and 30 December.
-Model settings are those chosen for payments.
+also follows live. There are two tests. In each, the models learned from 24 hours, using only what was known at the end
+of them, and were tested on the next ten hours. Edits that were undone within 20 seconds are left out, because the service
+has not scored them by then. Inputs were chosen on 29 and 30 December, and some
+warning signs were added after seeing Thursday. Model settings are those chosen for payments.
 
 | | Anomaly model | Newest editors first | Wikipedia's own risk score | Learned, without the text | Learned model |
 | --- | --- | --- | --- | --- | --- |
-| Average precision | 0.02 | 0.20 | 0.25 | 0.35 | **0.41** |
-| Flagging 1%: precision | 3% | 28% | 35% | 50% | **66%** |
-| Flagging 1%: recall | 1% | 9% | 11% | 16% | **21%** |
-| Flagging 5%: precision | 1% | 24% | 27% | 30% | **30%** |
-| Flagging 5%: recall | 1% | 39% | 43% | 48% | **49%** |
+| **Thursday, 31 December 2026**: 36,821 edits, 976 undone later | | | | | |
+| Average precision | 0.02 | 0.17 | 0.20 | 0.25 | **0.31** |
+| Flagging 1%: precision | 3% | 26% | 30% | 40% | **51%** |
+| Flagging 1%: recall | 1% | 10% | 11% | 15% | **19%** |
+| Flagging 5%: precision | 1% | 20% | 22% | 24% | **24%** |
+| Flagging 5%: recall | 1% | 37% | 40% | 45% | **46%** |
+| Flagging 1%, each editor once: precision | | 16% | | 33% | **38%** |
+| **Sunday, 27 December 2026**: 32,431 edits, 1,157 undone later | | | | | |
+| Average precision | 0.04 | 0.15 | 0.16 | 0.21 | **0.23** |
+| Flagging 1%: precision | 4% | 11% | 20% | 35% | **42%** |
+| Flagging 1%: recall | 1% | 3% | 5% | 10% | **12%** |
+| Flagging 5%: precision | 8% | 19% | 19% | 22% | **23%** |
+| Flagging 5%: recall | 11% | 26% | 27% | 31% | **32%** |
+| Flagging 1%, each editor once: precision | | 14% | | 27% | **35%** |
 
-- **Knowing what happened to the text helps.** The last two columns differ only in that: words, sentences and sources added
-  or removed, and the warning signs of Wikipedia's own filters.
-  The gain at 1% is 5 to 24 points, depending on which editors happen to be there (95% range).
-- **A few people weigh a lot.** Some had dozens of edits undone at once. If each editor counts only once, the precision
-  is 43% instead of 66%, 38% without the text and 17% for the newest editors first. During the ten hours
-  it went from 100% down to 35%.
-- **A warning sign alone is not enough.** 23% of the edits with any sign were undone, and they were 12% of all undone edits.
+- **The order is the same on both days, the level is not.** Sunday was looked at once, after everything was fixed, and is the
+  more honest guess for a new day. Quality also changes a lot from hour to hour.
+- **Knowing what happened to the text probably helps.** The last two columns differ only in that: words, sentences and
+  sources added or removed, and the warning signs of Wikipedia's own filters. The gain at 1% is 3 to 23 points on
+  Thursday, and -1 to 12 on Sunday, depending on which editors happen to be there (95% range).
+- **A few people weigh a lot.** Some have dozens of edits undone at once. That is why there is a row in which each editor
+  counts only once.
+- **A warning sign alone is not enough.** 20% and 26% of the edits with any sign were undone.
 - **Wikipedia's own score** ([language-agnostic revert risk](https://meta.wikimedia.org/wiki/Machine_learning_models/Production/Language-agnostic_revert_risk))
-  has a harder task: one model for all languages, not trained on the day before. It is compared on the 36,611 edits
-  that it rates; the learned model has the same figures there. The service does not use it.
+  has a harder task: one model for all languages, not trained on the day before. It does not rate every edit, so it is
+  compared on those that it does. The service does not use it.
 - **Unusual does not mean bad.** The most unusual editors make hundreds of tidy edits an hour. The anomaly model
-  flags them, and does worse than guessing.
+  flags them, and does hardly better than guessing, or worse.
 - **It does not check facts**, and undone is not the same as bad: editors also disagree. Most undone edits are still missed.
 - The tag `mw-reverted` says that an edit was undone. It is never used, and neither is any tag that came more than 20 seconds
   after the edit. That someone wrote on a phone is left out too: it is no reason to suspect anyone. The
   hour of the day too, because after one day the model would only remember when there were many bad edits.
-- The test was run three times. The first run used only half of the edits, by mistake. In the second, the hour was still
-  an input, and the precision was 64%.
-- One day of learning and ten hours of testing say nothing about other days. The streams reach back a week, so
-  others can repeat the test but not on the same edits.
+- **An earlier version of this page said 66% for Thursday.** That counted edits which had already been undone before the
+  service could flag them. Thursday was also used several times while mistakes were fixed.
 
 The drift checks were on nearly all the time, because a single busy editor can make a third of all edits. They
 are off for this use case.
