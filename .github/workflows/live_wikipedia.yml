@@ -1,0 +1,67 @@
+# Trains the Wikipedia model for the public website every three hours, see docs/demo.md.
+name: Live Wikipedia
+
+on:
+  schedule:
+    # Each run reads the streams since the last one, about 320 MB per hour of edits.
+    - cron: "41 */3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    # Not for every change of the code, because of the size of the streams.
+    paths: [scripts/publish_live_wikipedia.py, configs/use_cases/wikipedia_page.yaml, .github/workflows/live_wikipedia.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-wikipedia
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Not in copies of this repository, which would each read the streams.
+    if: github.repository == 'PritheevLingeswaran/realtime-ml-drift'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.11"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install
+        run: python -m pip install --disable-pip-version-check --prefer-binary -r requirements-dev.txt
+
+      # The edits of the last day, without names. A cache cannot be read from outside, unlike a branch.
+      - name: Get the edits of the last run
+        uses: actions/cache/restore@v4
+        with:
+          path: data/external/page_edits.jsonl
+          key: wikipedia-edits-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: wikipedia-edits-
+
+      - name: Read new edits, and train on the last day
+        env:
+          PYTHONPATH: "."
+          LOG_LEVEL: WARNING
+        run: python scripts/publish_live_wikipedia.py --out live-data/wikipedia.json --keep data/external/page_edits.jsonl
+
+      - name: Keep the edits for the next run
+        uses: actions/cache/save@v4
+        with:
+          path: data/external/page_edits.jsonl
+          key: wikipedia-edits-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+          REMOTE: github.com/${{ github.repository }}.git
+        run: .github/publish_branch.sh live-data/wikipedia.json live-data-wikipedia
