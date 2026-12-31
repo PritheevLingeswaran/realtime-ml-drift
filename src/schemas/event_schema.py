@@ -16,6 +16,10 @@ class BaseEvent(BaseModel):
     ts: float = Field(..., ge=0, allow_inf_nan=False, description="Unix timestamp (seconds)")
     entity_id: Identifier = Field(..., description="Who or what is watched, such as an account")
 
+    # false: nobody will say whether this was a problem. It is scored, but no model learns from it.
+    # Otherwise an event without a report counts as harmless after a while.
+    learn: bool = True
+
     # Optional: used by generator/eval to know ground-truth drift intervals
     drift_tag: str | None = Field(
         default=None, max_length=64, description="Generator label for evaluation only"
