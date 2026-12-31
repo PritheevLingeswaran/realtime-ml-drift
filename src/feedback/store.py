@@ -124,6 +124,12 @@ class FeedbackStore:
     def quality(self, days: float) -> dict[str, Any]:
         return self._ask(self._quality, days)
 
+    def last_model_version(self) -> int:
+        """The highest version among the saved events, or 0."""
+        if self.cfg.path is None or not os.path.exists(self.cfg.path):
+            return 0
+        return self._ask(self._last_model_version)
+
     def training_data(self, required: list[str], max_normal: int = 50_000) -> TrainingData:
         return self._ask(self._training_data, required, max_normal)
 
@@ -197,6 +203,9 @@ class FeedbackStore:
 
     def _newest_ts(self) -> float:
         return float(self._db().execute("SELECT MAX(ts) FROM scored").fetchone()[0] or 0.0)
+
+    def _last_model_version(self) -> int:
+        return int(self._db().execute("SELECT MAX(model_version) FROM scored").fetchone()[0] or 0)
 
     def _quality(self, days: float) -> dict[str, Any]:
         newest = self._newest_ts()
