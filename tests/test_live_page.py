@@ -17,8 +17,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from scripts import publish_live_wikipedia as wikipedia
 from scripts.publish_live import config_in, pack, run
 from src.api.app import create_app
+from src.schemas.use_case import UseCase
 from src.streaming.runner import process_events_batch
 from src.streaming.weather_source import (
     Reading,
@@ -28,6 +30,8 @@ from src.streaming.weather_source import (
     readings_now,
     to_fields,
 )
+from src.streaming.wikipedia_source import to_fields as to_wikipedia_fields
+from src.utils.config import load_yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIONS = load_stations()
@@ -68,10 +72,34 @@ def _newest(readings: list[Reading]) -> str:
     return "\n".join(lines)
 
 
+def _page(folder: Path, name: str, given: dict[str, Any]) -> dict[str, Any]:
+    """What the code of the page answers."""
+    code = folder / "js"
+    shutil.copytree(ROOT / "frontend/js", code, dirs_exist_ok=True)
+    (code / "package.json").write_text('{"type": "module"}', encoding="utf-8")
+    path = folder / "given.json"
+    path.write_text(json.dumps(given), encoding="utf-8")
+    command = ["node", ROOT / "tests/live_page.mjs", code.as_uri(), name, path]
+    return json.loads(subprocess.run(command, capture_output=True, check=True).stdout.decode())
+
+
+def _same_alerts(page: dict[str, Any], service: dict[str, Any], alerts: dict[str, Any], at_least: int) -> None:
+    flagged = {s["event_id"]: s["alert"] for s in page["scored"] if s["alert"]}
+    assert set(flagged) == {i for i, o in service.items() if o["is_anomaly"]} and len(flagged) >= at_least
+    for event_id, alert in flagged.items():
+        expected = alerts[event_id]
+        for field in ("entity_id", "ts", "severity", "reason", "metadata", "learn"):
+            assert alert[field] == expected[field], (event_id, field)
+        for reason, other in zip(alert["reasons"], expected["reasons"], strict=True):
+            for field in ("feature", "text", "value_text", "typical_text"):
+                assert reason[field] == other[field], (event_id, field)
+
+
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js runs the code of the page")
+
+
 @pytest.fixture(scope="module")
 def compared(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    if shutil.which("node") is None:
-        pytest.skip("Node.js is needed to run the code of the page")
     folder = tmp_path_factory.mktemp("live")
     rng = random.Random(1)
     end = time.time() // 60 * 60 - 7200
@@ -104,15 +132,11 @@ def compared(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         out = asyncio.run(process_events_batch(state, events, ingest_wall_ts=[time.time()] * len(events)))
         alerts = {a.event_id: a.model_dump() for a in state.alerts.list(limit=500)}
 
-    code = folder / "live.mjs"
-    code.write_text((ROOT / "frontend/js/live.js").read_text(encoding="utf-8"), encoding="utf-8")
-    given = folder / "given.json"
-    given.write_text(json.dumps({"packed": packed, "archive": first, "newest": second, "now": time.time()}), encoding="utf-8")
-    answer = subprocess.run(["node", ROOT / "tests/live_page.mjs", code.as_uri(), given], capture_output=True, text=True, check=True, encoding="utf-8")
-    page = json.loads(answer.stdout)
+    page = _page(folder, "weather", {"packed": packed, "archive": first, "newest": second, "now": time.time()})
     return {"packed": packed, "events": {e.event_id: e for e in events}, "service": {o["event_id"]: o for o in out}, "alerts": alerts, "page": page}
 
 
+@needs_node
 def test_the_page_scores_like_the_service(compared: dict[str, Any]) -> None:
     page = {s["event_id"]: s for s in compared["page"]["scored"]}
     assert set(page) == set(compared["service"]) and len(page) == 2 * len(CODES)
@@ -124,19 +148,12 @@ def test_the_page_scores_like_the_service(compared: dict[str, Any]) -> None:
     assert compared["page"]["processed"] == compared["packed"]["state"]["processed_events_total"] + len(page)
 
 
+@needs_node
 def test_the_page_gives_the_same_alerts_and_reasons(compared: dict[str, Any]) -> None:
-    page = {s["event_id"]: s["alert"] for s in compared["page"]["scored"] if s["alert"]}
-    service = {i for i, o in compared["service"].items() if o["is_anomaly"]}
-    assert set(page) == service and len(service) >= 10
-    for event_id, alert in page.items():
-        expected = compared["alerts"][event_id]
-        for field in ("entity_id", "ts", "severity", "reason", "metadata", "learn"):
-            assert alert[field] == expected[field], (event_id, field)
-        for reason, other in zip(alert["reasons"], expected["reasons"], strict=True):
-            for field in ("feature", "text", "value_text", "typical_text"):
-                assert reason[field] == other[field], (event_id, field)
+    _same_alerts(compared["page"], compared["service"], compared["alerts"], at_least=10)
 
 
+@needs_node
 def test_the_file_has_everything_the_page_shows(compared: dict[str, Any]) -> None:
     packed = compared["packed"]
     assert packed["state"]["model_kind"] == "fraud"
@@ -147,13 +164,139 @@ def test_the_file_has_everything_the_page_shows(compared: dict[str, Any]) -> Non
     assert "change-me" not in json.dumps(packed)
 
 
-def test_the_page_reads_only_from_known_places() -> None:
-    code = (ROOT / "frontend/js/live.js").read_text(encoding="utf-8")
-    hosts = set(re.findall(r"https://([^/'`]+)", code))
-    assert hosts == {"raw.githubusercontent.com", "mesonet.agron.iastate.edu", "api.weather.gov"}
+def test_the_pages_read_only_from_known_places() -> None:
+    code = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "frontend/js").glob("*.js"))
+    hosts = set(re.findall(r"https://([^/'`]+)/", code))
+    expected = {"raw.githubusercontent.com", "mesonet.agron.iastate.edu", "api.weather.gov", "en.wikipedia.org"}
+    assert hosts == expected
     passed_on = json.loads((ROOT / "frontend/vercel.json").read_text(encoding="utf-8"))["rewrites"]
     assert [r["source"] for r in passed_on] == ["/live/readings"]
 
 
 def test_stations_have_names_and_zones() -> None:
     assert isinstance(STATIONS[CODES[0]], Station) and len(IN_THE_USA) == 130
+
+
+# Wikipedia
+
+
+def _edit(rng: random.Random, number: int, ts: int) -> dict[str, Any]:
+    """One edit, as it is described in both sources."""
+    bad = rng.random() < 0.12
+    editor = rng.randrange(300, 420) if bad else rng.randrange(60)
+    temporary = bad and rng.random() < 0.5
+    before = rng.randrange(500, 90_000)
+    tags = rng.sample(["visualeditor", "mobile edit", "mw-reverted"], rng.randrange(3))
+    if bad and rng.random() < 0.5:
+        tags += rng.sample(["possible vandalism", "references removed", "possible link spam"], rng.randrange(1, 3))
+    if rng.random() < 0.1:
+        tags.append(rng.choice(["mw-undo", "mw-rollback"]))
+    return {
+        "id": 1_000_000 + number, "ts": ts, "bad": bad, "tags": tags, "page": rng.randrange(1, 900), "before": before,
+        "after": max(0, before + rng.choice([rng.randrange(-60, 200), rng.randrange(-400, 3000)])),
+        "user": f"~2026-{editor}-7" if temporary else f"Editor Ü {editor}", "temporary": temporary,
+        "count": rng.randrange(30) if bad else 1000 + editor * 137,
+        "registered": None if editor % 17 == 0 else datetime.fromtimestamp(ts // 86400 * 86400 - (editor % 9 + (0 if bad else 900)) * 86400 - 777, UTC),
+        "comment": rng.choice(["", "/* History */", "/* History */ fixed a date", "typo", " /* */ "]), "minor": rng.random() < 0.2,
+    }  # fmt: skip
+
+
+def _iso(moment: Any) -> str:
+    return (datetime.fromtimestamp(moment, UTC) if isinstance(moment, int | float) else moment).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _in_the_streams(e: dict[str, Any]) -> dict[str, Any]:
+    performer = {"user_text": e["user"], "user_id": 5, "edit_count": e["count"], "is_bot": False, "is_temp": e["temporary"]}
+    if e["registered"]:
+        performer["registration_dt"] = _iso(e["registered"])
+    return {
+        "wiki_id": "enwiki", "page_change_kind": "edit", "dt": _iso(e["ts"]), "meta": {"dt": _iso(e["ts"])}, "performer": performer,
+        "page": {"page_id": e["page"], "namespace_id": 0}, "prior_state": {"revision": {"rev_size": e["before"]}},
+        "revision": {"rev_id": e["id"], "rev_dt": _iso(e["ts"]), "rev_size": e["after"], "comment": e["comment"], "is_minor_edit": e["minor"]},
+    }  # fmt: skip
+
+
+def _in_the_list(e: dict[str, Any]) -> dict[str, Any]:
+    change = {
+        "revid": e["id"], "pageid": e["page"], "oldlen": e["before"], "newlen": e["after"], "timestamp": _iso(e["ts"]), "tags": e["tags"],
+        "user": e["user"], "userid": 5, "comment": e["comment"], "minor": e["minor"],
+    }  # fmt: skip
+    account = {"name": e["user"], "editcount": e["count"], "registration": _iso(e["registered"]) if e["registered"] else None}
+    return {"change": change, "account": None if e["temporary"] else account}
+
+
+@needs_node
+def test_the_wikipedia_page_is_like_the_service(tmp_path: Path) -> None:
+    case = UseCase.model_validate(load_yaml(wikipedia.USE_CASE)["events"])
+    event_model = case.event_model()
+
+    def fields(e: dict[str, Any]) -> dict[str, Any]:
+        found = to_wikipedia_fields(_in_the_streams(e), e["tags"])
+        assert found is not None
+        return wikipedia.for_page(found, set(e["tags"]), case)
+
+    rng = random.Random(2)
+    start = int(time.time()) - 9 * 3600
+    history = [_edit(rng, i, start + i * 3) for i in range(8 * 1200)]
+    later = [_edit(rng, 90_000 + i, start + 8 * 3600 + i * 4) for i in range(400)]
+    app = create_app(config_in(str(tmp_path), wikipedia.CONFIG, use_case=wikipedia.USE_CASE))
+    state = app.state.service  # type: ignore[attr-defined]
+    events = [event_model(**fields(e)) for e in history]
+    new = [event_model(**fields(e)) for e in later]
+    with TestClient(app) as client:
+        asyncio.run(run(state, [(e, h["bad"]) for e, h in zip(events, history, strict=True)]))
+        packed = json.loads(json.dumps(wikipedia.pack(state, client, events[-1])))
+        state.threshold.freeze("the page keeps the threshold of the file")
+        out = asyncio.run(process_events_batch(state, new, ingest_wall_ts=[time.time()] * len(new)))
+        alerts = {a.event_id: a.model_dump() for a in state.alerts.list(limit=500)}
+
+    names = [*case.numbers, *case.categories, *case.ids]
+    before = [{"event_id": e.event_id, "ts": e.ts, "entity_id": e.entity_id, "fields": {n: getattr(e, n) for n in names}} for e in events[-2400:]]
+    page = _page(tmp_path, "wikipedia", {"packed": packed, "before": before, "changes": [_in_the_list(e) for e in later], "now": time.time()})
+
+    scored = {s["event_id"]: s for s in page["scored"]}
+    service = {o["event_id"]: o for o in out}
+    assert set(scored) == set(service) and len(scored) == len(later)
+    for e in new:
+        row = scored[e.event_id]["row"]
+        for name in (*case.numbers, *case.categories):
+            assert row[name] == getattr(e, name), (e.event_id, name)
+        assert scored[e.event_id]["score"] == pytest.approx(service[e.event_id]["score"], abs=1e-9), e.event_id
+    _same_alerts(page, service, alerts, at_least=5)
+
+    # The file is public for good, so it must not point at anyone's edit.
+    text = json.dumps(packed)
+    assert "Editor" not in text and "editor " not in text and str(history[-1]["id"]) not in text
+    assert "mw-reverted" not in text
+
+
+def test_edits_are_kept_between_two_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    case = UseCase.model_validate(load_yaml(wikipedia.USE_CASE)["events"])
+    rng = random.Random(3)
+    now = int(time.time())
+    old, first, second = (_edit(rng, i, now - ago) for i, ago in enumerate((26 * 3600, 5000, 600)))
+    undoing = {**_edit(rng, 3, now - 300), "user": "Someone else", "page": first["page"], "tags": ["mw-undo"]}
+    asked: list[float] = []
+
+    def streams(edits: list[dict[str, Any]]) -> Any:
+        def read(stream: str, since: float, until: float) -> Any:
+            asked.append(since)
+            for e in edits:
+                change = _in_the_streams(e)
+                if e is undoing:
+                    change["revision"]["revert"] = {"rev_original_id": first["id"] - 1}
+                yield {**change, "tags": [{"tag_name": t} for t in e["tags"]]}
+
+        return read
+
+    kept = tmp_path / "kept.jsonl"
+    monkeypatch.setattr(wikipedia, "read", streams([old, first]))
+    wikipedia.collect(kept, case)
+    assert asked[0] == pytest.approx(now - 25 * 3600, abs=5)
+    monkeypatch.setattr(wikipedia, "read", streams([first, second, undoing]))
+    edits = {e["event_id"]: e for e in wikipedia.collect(kept, case)}
+    assert str(old["id"]) not in edits  # A day is enough.
+    # Only the time since the last edit is read again, and the first edit was undone in the meantime.
+    assert asked[-1] == pytest.approx(first["ts"] - wikipedia.AGAIN_S, abs=5)
+    assert edits[str(first["id"])]["undone"] == pytest.approx(undoing["ts"], abs=1) and edits[str(second["id"])]["undone"] is None
+    assert edits[str(undoing["id"])]["kind"] == "undoes an edit"

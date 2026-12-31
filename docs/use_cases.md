@@ -8,6 +8,7 @@ about is described in one small file. No code has to change.
 | --- | --- | --- | --- |
 | `weather` | A weather reading | A station, about 5,000 all over the world | Official warnings in the USA |
 | `wikipedia` | An edit of an article | An editor of English Wikipedia | Edits that others undo |
+| `wikipedia_page` | An edit of an article | The same for the public website, with fewer inputs | Edits that others undo |
 | `payments` (default) | A payment | An account | Reports by people. Used for tests and benchmarks |
 
 Results are in [`evaluation_public_data.md`](evaluation_public_data.md).

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [scripts/publish_live.py, src/**, configs/**, frontend/vercel.json, .github/workflows/live.yml]
+    paths: [scripts/publish_live.py, src/**, configs/**, frontend/vercel.json, .github/publish_branch.sh, .github/workflows/live.yml]
 
 permissions:
   contents: write
@@ -49,16 +49,4 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           REMOTE: github.com/${{ github.repository }}.git
-        run: |
-          set -euo pipefail
-          # Without a new file, the page keeps the one it has.
-          [ -f live-data/weather.json ] || exit 0
-          # Tells Vercel not to build a website from this branch.
-          mkdir live-data/frontend
-          cp frontend/vercel.json live-data/frontend/
-          cd live-data
-          git init -q -b live-data
-          git add .
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Update weather"
-          # A single commit that is replaced every time, so that the repository does not grow.
-          git push -q --force "https://x-access-token:${TOKEN}@${REMOTE}" live-data
+        run: .github/publish_branch.sh live-data/weather.json live-data
