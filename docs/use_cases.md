@@ -55,13 +55,13 @@ after they happened. It needs internet access and no account. Open http://localh
 
 ![Flagged Wikipedia edits with the reasons](images/wikipedia.png)
 
-- **It uses a lot of data: almost 2 GB at the start, and about 300 MB per hour after that.** The streams contain all
+- **It uses a lot of data: almost 2 GB at the first start, about 300 MB at a restart, and about 300 MB per hour.** The streams contain all
   languages, and the service has to pick out the English ones. With less history it starts faster but learns less:
   `streaming.wikipedia.history_hours`.
 - **It does not check facts.** It sees how many words, sentences and sources were added or removed, and the warning signs of
   Wikipedia's own filters, which read the text: possible vandalism, sources removed, a claim about a living person
   without a source, and others. A flagged edit needs a look. It is not proven to be false.
-- **More history helps.** In a trial, about 60% of the flagged edits were undone after learning from a day, and about 50% after
+- **More history helps.** In a trial, 51% of the flagged edits were undone after learning from a day, and 41% after
   learning from six hours. If it keeps running, train again the next day.
 - **Undone is not the same as bad.** Editors also disagree, and good edits get undone.
 - Editors are shown as a short code and not by name. The link does lead to the public page with their name.
