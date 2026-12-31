@@ -38,6 +38,8 @@
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
 ### Live weather, and a smaller project
+- Remove what nothing used: 90 MB of old benchmark logs, the `evaluation` and `experiments` folders, six scripts of
+  an older benchmark, four config files, outdated reports, and `python -m src` (use `scripts/run_all.py`).
 - `configs/live_weather.yaml` watches about 5,000 weather stations all over the world and learns from official
   warnings in the USA. `start_windows.bat` starts it. It does not forecast the weather.
 - Add `scripts/evaluate_weather.py` and [its results](docs/evaluation_public_data.md).
@@ -81,8 +83,6 @@
 - Old snapshots are not used: the first start after this update is a clean one.
 - Scripts that replay `dev_stream.jsonl` now use `configs/replay.yaml`. The benchmark threshold was
   recalibrated from 0.9965 to 0.9967, because both fixes above change scores.
-- The numbers in `docs/benchmark_report.md`, `docs/soak_report.md` and `artifacts/live_run*` were
-  measured before this update.
 
 ### Drift detection
 - Add drift checks on raw event fields: amount distribution, extreme amounts and category mix.
