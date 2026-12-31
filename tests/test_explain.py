@@ -93,3 +93,11 @@ def test_sentences_use_the_words_of_the_use_case() -> None:
     row: Row = {"failed_attempts": 4.0, "failed_attempts_mean": 1.5, "count": 5.0}
     sentence = describe("failed_attempts", row, {"failed_attempts": 0.0}, 3600.0, logins)
     assert sentence == "failed attempts 4 is 3 times this user's average of 1.5"
+
+
+def test_no_multiples_of_degrees() -> None:
+    row = {"temperature": 4.0, "temperature_mean": 1.0, "wind": 40.0, "wind_mean": 10.0, "count": 20.0}
+    usual = {"temperature": 0.0, "wind": 10.0}
+    weather = UseCase.model_validate(load_yaml("configs/use_cases/weather.yaml")["events"])
+    assert describe("temperature", row, usual, 86400, weather) == "temperature 4 °C, usually about 0 °C"
+    assert describe("wind", row, usual, 86400, weather) == "wind 40 km/h is 4 times this station's average of 10.0 km/h"
