@@ -37,18 +37,35 @@
 - Alerts and `/score` say why an event was flagged. `reason` used to be always `score>=threshold`.
 - Add `scripts/evaluate_fraud_model.py`, and `scripts/evaluate_real_fraud.py` for real fraud.
 
+### Live weather, and a smaller project
+- `configs/live_weather.yaml` watches about 5,000 weather stations all over the world and learns from official
+  warnings in the USA. `start_windows.bat` starts it. It does not forecast the weather.
+- Add `scripts/evaluate_weather.py` and [its results](docs/evaluation_public_data.md).
+- Events can say `learn: false` if nobody can tell whether they were a problem. Use cases can leave out the hour of
+  the day with `use_hour: false`. Alerts have `confirmed`, the answer that was reported.
+- In live streams, alerts that nobody reports after a while count as wrong. Precision used to show 100% there.
+- Fix: a broken download could freeze or crash the weather stream, and a station with a wrong clock was silenced.
+- Fix: short storm warnings of the past were missed, and "10 km or more" was written in two ways.
+- Fix: alerts that nobody can judge asked for an answer that could not be saved. They now have `learn: false`.
+- Fix: "the weather has changed" was on nearly all the time from the second day on.
+- Fix: live streams set off the lag switch on slow computers, which froze the threshold for good.
+- Fix: a full disk stopped live streams. A new model could get the version number of an old one.
+- Fix: "Time to answer" showed the start of slow streams for hours. Readings sent from the form are not learned from.
+- Remove the use cases for logins, machines and the compressor, their recordings, and
+  `scripts/evaluate_machine.py`. `payments` stays as the default for tests and benchmarks.
+
 ### Live data
 - `configs/live_wikipedia.yaml` follows English Wikipedia live and learns from edits that editors undo.
 - Add `scripts/evaluate_wikipedia.py` and its results, and a recording for the public dashboard.
 - A use case can have a `link`, so that an alert leads to the event. Slow streams are shown per minute.
 
 ### Any kind of event
-- `USE_CASE` or `use_case` chooses what the events are about: `payments`, `logins`, `machines`, or
+- `USE_CASE` or `use_case` chooses what the events are about, also with
   [your own file](docs/use_cases.md). Payment scores are identical to before.
 - Numbers can be compared with the average of their own entity (`follow: [change]`), for sensors.
 - Features have clearer names: `cnt_5m` is now `count`, `amt_sum_5m` `amount_sum`, `uniq_country_5m`
   `unique_country`, and so on. Old snapshots are not used.
-- Add `scripts/evaluate_machine.py`, a test on real sensor data, and `GET /use_case`.
+- Add `GET /use_case`.
 - The public copy of the dashboard has a recording for each use case.
 
 ### Dashboard

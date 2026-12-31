@@ -43,6 +43,17 @@ def test_quality_counts_what_people_answered() -> None:
     assert errors == []
 
 
+def test_silence_means_wrong_where_problems_report_themselves() -> None:
+    store, errors = _store(label_delay_seconds=50, problems_report_themselves=True)
+    _remember(store, range(100))
+    store.label({"e0": True, "e90": True}, "stream")
+    # Alerts are e0, e10, ... e90. The newest event is 99, so silence counts up to 48: e10, e20, e30, e40.
+    # e50 to e80 may still be reported.
+    [model] = store.quality(30)["models"]
+    assert (model["alerts"], model["alerts_checked"], model["precision"]) == (10, 6, 2 / 6)
+    assert errors == []
+
+
 def test_events_nobody_had_time_to_report_are_not_called_normal() -> None:
     store, _ = _store(label_delay_seconds=7 * DAY_S)
     _remember(store, range(100), day=0)

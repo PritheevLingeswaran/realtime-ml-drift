@@ -63,6 +63,8 @@ class FeedbackConfig:
     max_events: int = 2_000_000
     label_delay_seconds: float = 7 * DAY_S
     min_frauds: int = 50
+    # Every problem is reported without anyone clicking. An alert without a report was then wrong.
+    problems_report_themselves: bool = False
 
 
 class FeedbackStoreError(Exception):
@@ -121,6 +123,12 @@ class FeedbackStore:
 
     def quality(self, days: float) -> dict[str, Any]:
         return self._ask(self._quality, days)
+
+    def last_model_version(self) -> int:
+        """The highest version among the saved events, or 0."""
+        if self.cfg.path is None or not os.path.exists(self.cfg.path):
+            return 0
+        return self._ask(self._last_model_version)
 
     def training_data(self, required: list[str], max_normal: int = 50_000) -> TrainingData:
         return self._ask(self._training_data, required, max_normal)
@@ -196,13 +204,19 @@ class FeedbackStore:
     def _newest_ts(self) -> float:
         return float(self._db().execute("SELECT MAX(ts) FROM scored").fetchone()[0] or 0.0)
 
+    def _last_model_version(self) -> int:
+        return int(self._db().execute("SELECT MAX(model_version) FROM scored").fetchone()[0] or 0)
+
     def _quality(self, days: float) -> dict[str, Any]:
-        since = self._newest_ts() - days * DAY_S
+        newest = self._newest_ts()
+        since = newest - days * DAY_S
+        # Alerts from before this moment count as checked, even if nobody said anything about them.
+        settled = newest - self.cfg.label_delay_seconds if self.cfg.problems_report_themselves else since
         rows = self._db().execute(
-            "SELECT model_version, COUNT(*), SUM(flagged), SUM(flagged AND is_fraud IS NOT NULL),"
+            "SELECT model_version, COUNT(*), SUM(flagged), SUM(flagged AND (is_fraud IS NOT NULL OR ts < ?)),"
             " SUM(is_fraud IS 1), SUM(flagged AND is_fraud IS 1)"
             " FROM scored WHERE ts >= ? GROUP BY model_version ORDER BY model_version",
-            (since,),
+            (settled, since),
         )
         return {
             "days": days,
@@ -214,7 +228,7 @@ class FeedbackStore:
                     "alerts_checked": checked,
                     "known_frauds": frauds,
                     "known_frauds_flagged": caught,
-                    # Of the alerts that someone checked, how many were fraud.
+                    # Of the alerts that were checked, how many were fraud.
                     "precision": caught / checked if checked else None,
                     # Of the frauds that someone reported, how many were flagged.
                     "recall": caught / frauds if frauds else None,

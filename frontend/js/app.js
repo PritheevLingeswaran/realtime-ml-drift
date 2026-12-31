@@ -204,6 +204,9 @@ function showTable() {
 
 const level = (a) => (a.severity === 'critical' ? 'high' : a.severity);
 
+// What this tab has answered, or else what the service has heard from others.
+const answerTo = (a) => answers.get(a.event_id) ?? a.confirmed ?? undefined;
+
 function severityMark(a) {
   const bars = { low: 1, medium: 2, high: 3 }[level(a)];
   const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -218,7 +221,7 @@ function severityMark(a) {
   return h('span', { className: 'sev' }, icon, capital(level(a)));
 }
 
-const mainReason = (a) => capital(a.reasons[0]?.text ?? a.reason);
+const mainReason = (a) => capital(a.reasons[0]?.text ?? a.reason.replaceAll('_', ' '));
 
 function matching() {
   const wanted = $('search').value.trim().toLowerCase();
@@ -227,7 +230,7 @@ function matching() {
 
 function showAlerts() {
   const rows = matching().slice(0, 100).map((a) => {
-    const answer = answers.get(a.event_id);
+    const answer = answerTo(a);
     const more = a.reasons.length > 1 ? `and ${plural(a.reasons.length - 1, 'more reason')}` : '';
     const button = h('button', { 'data-event': a.event_id },
       h('b', {}, mainReason(a)), h('time', {}, when(a.ts)),
@@ -273,26 +276,33 @@ function showDetail() {
   }
   const facts = Object.entries(a.metadata ?? {}).filter(([, v]) => v !== 'unknown')
     .map(([k, v]) => `${useCase.categories[k]?.label ?? k}: ${String(v).replaceAll('_', ' ')}`);
-  const answer = answers.get(a.event_id);
-  const answering = answer === undefined
-    ? [
+  const answer = answerTo(a);
+  const answering = answer === undefined && a.learn === false
+    ? [h('p', {}, `This service does not find out whether this was a real problem, so no model learns from it.`)]
+    : answer === undefined ? [
       h('p', {}, 'Was this a real problem? Your answer teaches the next model.'),
       h('button', { className: 'solid', 'data-answer': 'true' }, words.confirm),
       h('button', { className: 'quiet', 'data-answer': 'false' }, words.deny),
     ]
-    : [h('p', { className: 'done' }, `Your answer: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
+    : [h('p', { className: 'done' }, `${answers.has(a.event_id) ? 'Your answer' : `Reported as ${words.problem}`}: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
   $('detail').replaceChildren(
     h('h3', {}, `Why ${a.entity_id.split('|')[0]} was flagged`),
     h('div', { className: 'meta' }, severityMark(a), ...facts.map((f) => h('span', {}, f)),
       h('span', {}, when(a.ts)), h('span', {}, `score ${a.score.toFixed(3)}, flagged above ${a.threshold.toFixed(3)}`)),
     a.reasons.length
       ? h('ul', { className: 'reasons' }, ...a.reasons.map(reasonItem))
-      : h('p', { className: 'lead' }, 'No single value stands out. The combination is unusual.'),
+      : h('p', { className: 'lead' }, a.entity_id === 'system' ? `${mainReason(a)}.` : 'No single value stands out. The combination is unusual.'),
     link(a),
     h('div', { className: 'answer' }, ...answering));
 }
 
 function takeAlerts(fresh) {
+  // Someone, or the stream itself, may have answered the alert that is open.
+  const open = fresh.find((a) => a.event_id === selected?.event_id);
+  if (open && open.confirmed !== selected.confirmed) {
+    selected = open;
+    showDetail();
+  }
   // The list does not move while someone is reading or using it.
   const known = new Set(alerts.map((a) => a.event_id));
   const added = fresh.filter((a) => !known.has(a.event_id)).length;
@@ -511,7 +521,7 @@ function showUseCase() {
     field(words.entity, input('entity_id', `${words.entity} 001`)),
     ...Object.entries(useCase.numbers).map(([name, n]) => {
       const number = h('input', { id: `try_${name}`, name, type: 'number', step: 'any', required: true });
-      Object.assign(number, { min: n.min, max: n.max, value: Math.max(n.min, 10) });
+      Object.assign(number, { min: n.min, max: n.max, value: n.typical ?? Math.max(n.min, 10) });
       return field(n.unit ? `${n.label} (${n.unit})` : n.label, number);
     }),
     ...Object.entries(useCase.categories).map(([name, c]) => field(c.label, c.values ? choice(name, c.values, c.default) : input(name, 'test'))),
@@ -649,7 +659,8 @@ function listen() {
   document.querySelector('.table-view').addEventListener('toggle', showTable);
   $('try').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const event = { event_id: `test_${crypto.randomUUID?.() ?? Date.now()}`, ts: Date.now() / 1000 };
+    // Just a test, so no model should learn from it.
+    const event = { event_id: `test_${crypto.randomUUID?.() ?? Date.now()}`, ts: Date.now() / 1000, learn: false };
     for (const [name, value] of new FormData(e.target)) event[name] = name in useCase.numbers ? Number(value) : value;
     try {
       const r = await source.score(event);

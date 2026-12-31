@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import os
 import signal
@@ -18,7 +19,7 @@ from src.drift.monitor import DriftConfig, DriftMonitor
 from src.drift.raw_inputs import RawInputConfig
 from src.feature_engineering.featurizer import Featurizer, Row
 from src.feature_engineering.window_store import EntityWindowStore, WindowConfig
-from src.feedback.store import FeedbackConfig, FeedbackStore
+from src.feedback.store import FeedbackConfig, FeedbackStore, FeedbackStoreError
 from src.models.errors import ModelActionError
 from src.models.explain import explain, summary
 from src.models.fraud_model import train_and_test
@@ -36,6 +37,7 @@ from src.streaming.state_store import (
     build_snapshot_payload,
     restore_snapshot_payload,
 )
+from src.streaming.weather_source import WeatherConfig, WeatherSource
 from src.streaming.wikipedia_source import Report, WikipediaConfig, WikipediaSource
 from src.utils.config import load_config
 from src.utils.config_schema import (
@@ -48,6 +50,7 @@ from src.utils.config_schema import (
 from src.utils.ids import stable_id
 
 STOP_TIMEOUT_S = 5.0
+RECENT_LAG_S = 120.0
 
 
 @dataclass
@@ -60,7 +63,7 @@ class RuntimeState:
     last_snapshot_unix: float | None = None
     last_snapshot_attempt_unix: float | None = None
     lag_circuit_open: bool = False
-    lag_samples_seconds: deque[float] = field(default_factory=lambda: deque(maxlen=5000))
+    lag_samples: deque[tuple[float, float]] = field(default_factory=lambda: deque(maxlen=5000))  # (time, lag)
     queue_depth_samples: deque[float] = field(default_factory=lambda: deque(maxlen=5000))
     max_processing_lag_seconds: float = 0.0
     dropped_events_total: int = 0
@@ -154,14 +157,17 @@ def _build_source(config: dict[str, Any], report: Report | None = None) -> tuple
         )
         return src, False
 
-    if scfg["source"] == "wikipedia":
+    if scfg["source"] in ("wikipedia", "weather"):
 
         async def nobody(labels: dict[str, bool]) -> list[str]:
             return []
 
-        cfg = WikipediaConfig(**scfg.get("wikipedia", {}))
         event_model = UseCase.model_validate(config["events"]).event_model()
-        return WikipediaSource(cfg, event_model, report or nobody), False
+        if scfg["source"] == "weather":
+            weather = WeatherConfig(**scfg.get("weather", {}))
+            return WeatherSource(weather, event_model, report or nobody), False
+        wikipedia = WikipediaConfig(**scfg.get("wikipedia", {}))
+        return WikipediaSource(wikipedia, event_model, report or nobody), False
 
     if scfg["source"] == "kafka":
         from src.streaming.kafka_source import KafkaConfig, KafkaEventSource
@@ -228,6 +234,7 @@ def _emit_lag_circuit_alert(state: ServiceState, lag_s: float) -> None:
         threshold=1.0,
         severity="critical",
         reason="processing_lag_threshold_exceeded",
+        learn=False,
         drift_state={"processing_lag_seconds": float(lag_s)},
         metadata={"component": "stream_processor"},
     )
@@ -249,6 +256,7 @@ def _emit_drop_alert(state: ServiceState, queue_depth: int) -> None:
         threshold=1.0,
         severity="critical",
         reason="queue_overload_drop_policy_triggered",
+        learn=False,
         drift_state={},
         metadata={
             "component": "stream_processor",
@@ -297,7 +305,7 @@ def _apply_processing_lag(state: ServiceState, event_ts: float | None, ingest_wa
     lag_s = queue_lag_s if queue_lag_s is not None else event_age_s
     if lag_s is None:
         return
-    state.runtime.lag_samples_seconds.append(lag_s)
+    state.runtime.lag_samples.append((now, lag_s))
     state.runtime.max_processing_lag_seconds = max(state.runtime.max_processing_lag_seconds, lag_s)
     m.PROCESSING_LAG_SECONDS.set(lag_s)
     m.PROCESSING_LAG_HISTOGRAM.observe(event_age_s if event_age_s is not None else lag_s)
@@ -312,6 +320,12 @@ def _apply_processing_lag(state: ServiceState, event_ts: float | None, ingest_wa
         state.runtime.lag_circuit_open = True
         state.logger.warning("lag_circuit_opened", lag_seconds=lag_s, lag_limit_seconds=lag_limit)
         _emit_lag_circuit_alert(state, lag_s)
+
+
+def _recent_lags(state: ServiceState) -> np.ndarray:
+    """Without the time limit, a slow stream would show the lag of its start for hours."""
+    since = time.time() - RECENT_LAG_S
+    return np.array([lag for t, lag in state.runtime.lag_samples if t >= since], dtype=float)
 
 
 def _try_snapshot(state: ServiceState) -> None:
@@ -391,7 +405,7 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
     try:
         payload = store.load()
         if payload is None:
-            return state
+            return _with_new_version(state)
         restore_snapshot_payload(state, payload)
     except Exception as ex:  # noqa: BLE001
         # Start over instead of running on state that may be half loaded.
@@ -401,8 +415,9 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
             store.set_aside()
         except OSError as move_error:
             state.logger.error("snapshot_set_aside_failed", error=str(move_error))
-        return _build_clean_state(cfg)
+        return _with_new_version(_build_clean_state(cfg))
 
+    _with_new_version(state)
     state.runtime.restored = True
     state.runtime.restored_at_unix = time.time()
     m.CURRENT_THRESHOLD.set(float(state.threshold.threshold))
@@ -410,6 +425,14 @@ def build_state(config_path: str | None, *, allow_restore: bool | None = None) -
     m.MODEL_VERSION.set(state.models.live_version)
     m.LAST_SNAPSHOT_TIMESTAMP.set(float(state.runtime.last_snapshot_unix or 0.0))
     state.logger.info("state_restored", snapshot_path=store.path, model_ready=state.scorer.ready)
+    return state
+
+
+def _with_new_version(state: ServiceState) -> ServiceState:
+    """Events of earlier models are kept, so a new model needs a number that none of them had."""
+    with contextlib.suppress(FeedbackStoreError):  # Already logged.
+        state.models.continue_after(state.feedback.last_model_version())
+    m.MODEL_VERSION.set(state.models.live_version)
     return state
 
 
@@ -577,6 +600,7 @@ async def save_feedback(
     """Save which events were a problem. Returns the events found, and the ids that are unknown."""
     state.feedback.flush()
     found, unknown = await asyncio.to_thread(state.feedback.label, labels, actor)
+    state.alerts.confirm({label["event_id"]: label["is_fraud"] for label in found if label["was_flagged"]})
     for label in found:
         if label["is_new"]:
             m.FEEDBACK_TOTAL.labels(
@@ -606,7 +630,7 @@ async def train_shadow_model(
         raise ModelActionError("training is already running")
 
     def train_fraud_model() -> Scorer:
-        numeric = [*state.featurizer.enabled_features, "hour"]
+        numeric = [*state.featurizer.enabled_features, *(["hour"] if state.use_case.use_hour else [])]
         categorical = state.featurizer.categories
         data = state.feedback.training_data(required=[*numeric, *categorical])
         return train_and_test(data, numeric, categorical, state.feedback.cfg.min_frauds)
@@ -638,7 +662,7 @@ def _record_history(state: ServiceState) -> None:
     if not state.history.is_due(now):
         return
     drift = state.drift.state
-    lag = state.runtime.lag_samples_seconds
+    lag = _recent_lags(state)
     state.history.add(
         now,
         processed_events_total=state.runtime.processed_events_total,
@@ -648,7 +672,7 @@ def _record_history(state: ServiceState) -> None:
         threshold=float(state.threshold.threshold),
         drift_active=bool(drift.drift_active),
         drift_score=float(drift.drift_score),
-        processing_lag_p95_seconds=float(np.percentile(np.asarray(lag), 95)) if lag else 0.0,
+        processing_lag_p95_seconds=float(np.percentile(lag, 95)) if len(lag) else 0.0,
     )
 
 
@@ -745,14 +769,16 @@ def _finalize_scored_event(
             severity=sev,  # type: ignore[arg-type]
             reason=summary(reasons),
             reasons=reasons,
+            learn=e.learn,
             drift_state=drift_state.to_dict(),
             metadata={name: getattr(e, name) for name in state.use_case.categories},
         )
         state.alerts.add(alert)
         m.ALERTS_EMITTED.labels(severity=sev).inc()
-    state.feedback.remember(
-        e.event_id, e.ts, float(score), bool(is_anom), state.models.live_version, row
-    )
+    if e.learn:
+        state.feedback.remember(
+            e.event_id, e.ts, float(score), bool(is_anom), state.models.live_version, row
+        )
 
     if drift_state.drift_evaluated:
         m.DRIFT_ALERT_TOTAL.inc()
@@ -1128,7 +1154,10 @@ async def run_stream_forever(
         try:
 
             async def report(labels: dict[str, bool]) -> list[str]:
-                _, unknown = await save_feedback(state, labels, actor="stream")
+                try:
+                    _, unknown = await save_feedback(state, labels, actor="stream")
+                except FeedbackStoreError:  # Already logged. A broken disk must not stop the stream.
+                    return list(labels)
                 return unknown
 
             source, is_kafka = _build_source(state.config, report)
@@ -1161,7 +1190,8 @@ async def run_stream_processor(config_path: str | None = None) -> None:
     task = asyncio.create_task(run_stream_forever(state))
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, task.cancel)
+        with contextlib.suppress(NotImplementedError):  # Windows. Ctrl+C still cancels the task there.
+            loop.add_signal_handler(sig, task.cancel)
     try:
         await task
     except asyncio.CancelledError:
@@ -1171,7 +1201,7 @@ async def run_stream_processor(config_path: str | None = None) -> None:
 
 
 def state_view(state: ServiceState) -> dict[str, Any]:
-    lag_samples = list(state.runtime.lag_samples_seconds)
+    lags = _recent_lags(state)
     return {
         "model_ready": bool(state.scorer.ready),
         "model_version": state.models.live_version,
@@ -1202,12 +1232,8 @@ def state_view(state: ServiceState) -> dict[str, Any]:
             else 0.0
         ),
         "processing_lag_seconds": float(m.PROCESSING_LAG_SECONDS._value.get()),
-        "processing_lag_p50_seconds": float(
-            np.percentile(np.asarray(lag_samples, dtype=float), 50) if lag_samples else 0.0
-        ),
-        "processing_lag_p95_seconds": float(
-            np.percentile(np.asarray(lag_samples, dtype=float), 95) if lag_samples else 0.0
-        ),
+        "processing_lag_p50_seconds": float(np.percentile(lags, 50)) if len(lags) else 0.0,
+        "processing_lag_p95_seconds": float(np.percentile(lags, 95)) if len(lags) else 0.0,
         "max_processing_lag_seconds": float(m.MAX_PROCESSING_LAG_SECONDS._value.get()),
         "dropped_events_total": int(state.runtime.dropped_events_total),
         "drop_rate": float(state.runtime.dropped_events_total / max(1, state.runtime.offered_events_total)),

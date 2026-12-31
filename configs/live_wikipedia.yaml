@@ -7,6 +7,10 @@ use_case: wikipedia
 
 streaming:
   source: wikipedia
+  ingestion:
+    # While it catches up, events wait in the queue, on a slow computer for many seconds. That is normal here,
+    # and must not stop the threshold from adjusting. The default of 5 seconds is for payments.
+    lag_circuit_breaker_seconds: 120
   wikipedia:
     # Start this many hours in the past, so that the model has something to learn from. The stream is
     # read about 100 times faster than it happened until it has caught up.
@@ -15,6 +19,8 @@ streaming:
 feedback:
   # Most bad edits are undone within this time. Newer edits are not learned from yet.
   label_delay_seconds: 7200
+  # The stream says which edits were undone. So an alert was wrong if the edit is still there after that time.
+  problems_report_themselves: true
 
 shadow_model:
   # About 40 edits arrive per minute, so this takes a quarter of an hour.

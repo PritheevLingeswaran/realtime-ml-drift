@@ -1,13 +1,13 @@
 @echo off
 rem Double-click this file to start the project on Windows.
-rem   start_windows.bat          follows Wikipedia live
-rem   start_windows.bat demo     uses invented payments, and needs no internet after the first start
+rem   start_windows.bat              watches the weather of the world live
+rem   start_windows.bat wikipedia    follows the edits of Wikipedia live
 setlocal
 cd /d "%~dp0"
 set PYTHONPATH=.
 set PYTHONUTF8=1
-set CONFIG=configs\live_wikipedia.yaml
-if /i "%~1"=="demo" set CONFIG=configs\demo.yaml
+set CONFIG=configs\live_weather.yaml
+if /i "%~1"=="wikipedia" set CONFIG=configs\live_wikipedia.yaml
 
 py -3.11 --version >nul 2>&1
 if errorlevel 1 goto no_python
@@ -21,7 +21,7 @@ if errorlevel 1 goto failed
 echo done> .venv\installed.txt
 
 :run
-if /i "%~2"=="install-only" exit /b 0
+if /i "%~1"=="install-only" exit /b 0
 echo.
 echo Starting. Your browser opens http://localhost:8000 in about 15 seconds.
 echo To stop, press Ctrl+C in this window.

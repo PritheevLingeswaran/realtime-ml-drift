@@ -8,7 +8,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src.schemas.use_case import UseCase
-from src.streaming.wikipedia_source import CATEGORIES, IDS, NUMBERS, WikipediaConfig
+from src.streaming import weather_source, wikipedia_source
+from src.streaming.weather_source import WeatherConfig
+from src.streaming.wikipedia_source import WikipediaConfig
 
 Fraction = Annotated[float, Field(ge=0, le=1)]
 PositiveInt = Annotated[int, Field(gt=0)]
@@ -78,8 +80,14 @@ class _Wikipedia(_Section):
     user_agent: Annotated[str, Field(min_length=1, max_length=300)] = WikipediaConfig.user_agent
 
 
+class _Weather(_Section):
+    history_hours: Annotated[float, Field(ge=0, le=24)] = 24.0
+    poll_seconds: Annotated[float, Field(ge=30)] = 60.0
+    user_agent: Annotated[str, Field(min_length=1, max_length=300)] = WeatherConfig.user_agent
+
+
 class _Streaming(_Section):
-    source: Literal["synthetic", "replay", "kafka", "wikipedia"]
+    source: Literal["synthetic", "replay", "kafka", "wikipedia", "weather"]
     replay_path: str
     event_rate_per_sec: Annotated[float, Field(gt=0)]
     max_events: Annotated[int, Field(ge=0)]
@@ -89,6 +97,7 @@ class _Streaming(_Section):
     micro_batch: _MicroBatch = _MicroBatch()
     kafka: _Kafka
     wikipedia: _Wikipedia = _Wikipedia()
+    weather: _Weather = _Weather()
     drift: _SyntheticDrift = _SyntheticDrift()
 
 
@@ -299,6 +308,7 @@ class _Feedback(_Section):
     max_events: Annotated[int, Field(ge=1000)] = 2_000_000
     label_delay_seconds: NonNegative = 604_800
     min_frauds: Annotated[int, Field(ge=20)] = 50
+    problems_report_themselves: bool = False
 
 
 class _Security(_Section):
@@ -352,8 +362,10 @@ def _field_problems(cfg: dict[str, Any]) -> list[str]:
                 f"  {setting}: {', '.join(unknown)} not in use case {name}, which has {', '.join(known)}"
             )
     fields = (set(case.numbers), set(case.categories), set(case.ids))
-    if section(cfg, "streaming").get("source") == "wikipedia" and fields != (NUMBERS, CATEGORIES, IDS):
-        problems.append("  streaming.source: wikipedia needs use_case wikipedia, or one with the same fields")
+    for source, filled in (("wikipedia", wikipedia_source), ("weather", weather_source)):
+        chosen = section(cfg, "streaming").get("source") == source
+        if chosen and fields != (filled.NUMBERS, filled.CATEGORIES, filled.IDS):
+            problems.append(f"  streaming.source: {source} needs use_case {source}, or one with the same fields")
     # Payments have a generator of their own.
     synthetic = section(cfg, "streaming").get("source") == "synthetic"
     invents_events = synthetic and section(cfg, "api").get("start_background_stream")

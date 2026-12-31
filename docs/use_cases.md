@@ -4,26 +4,40 @@ The service watches a stream of events: something happens, with a time, to someo
 learns what is normal, flags what is not, says why, and learns from your answers. What the events are
 about is described in one small file. No code has to change.
 
-| Use case | One event | It is about | Tested on |
+| Use case | One event | It is about | Problems are learned from |
 | --- | --- | --- | --- |
-| `payments` (default) | A payment | An account | Simulated and real payments with fraud labels |
-| `logins` | A login attempt | A user | Invented logins only |
-| `machines` | A sensor reading | A machine | See `air_compressor` |
-| `air_compressor` | A sensor reading | A compressor on a metro train | Seven months of real readings with four real air leaks |
-| `wikipedia` | An edit of an article | An editor | Real edits, live or from the last days |
+| `weather` | A weather reading | A station, about 5,000 all over the world | Official warnings in the USA |
+| `wikipedia` | An edit of an article | An editor of English Wikipedia | Edits that others undo |
+| `payments` (default) | A payment | An account | Reports by people. Used for tests and benchmarks |
 
 Results are in [`evaluation_public_data.md`](evaluation_public_data.md).
 
-## Choose one
+## Watch the weather of the world
 
 ```bash
-USE_CASE=logins PYTHONPATH=. python scripts/run_all.py --config configs/demo.yaml
+PYTHONPATH=. python scripts/run_all.py --config configs/live_weather.yaml
 ```
 
-Open http://localhost:8000. With Docker: `USE_CASE=logins docker compose up --build`. The events of this
-demo are invented from the examples in the file. You can also write `use_case: logins` in your config.
+It needs internet access and no account. Open http://localhost:8000.
 
-## Watch something real, live
+1. It first reads the last 24 hours, about 220,000 readings, which takes two to three minutes. Then it fetches new readings
+   every minute. Stations send in bursts: about 300 per minute before the full hour, and about 20 shortly before that.
+2. In the USA, a reading counts as a problem while an official warning or advisory is in effect at the station: wind, snow, ice,
+   fog, heat, cold, thunderstorms, tornadoes, hurricanes. Floods and warnings for ships are left out, because a station cannot
+   measure them. Alerts show whether there was one.
+3. Unlock "It learns from your answers", press **Train on reports**. When the new model has scored 1,000 new readings
+   silently, after 5 to 40 minutes, press **Use version 2**.
+
+- **For your safety, follow official warnings and not this program.** It is a demonstration.
+- Stations outside of the USA are watched, but not learned from (`learn: false` in the event). Nobody tells the service
+  about warnings there, and a storm without a warning would teach the model that storms are harmless.
+- If the warnings cannot be fetched for half an hour, nothing is learned until they are back.
+- **"Weather readings have changed"** is about the weather of the world as a whole, compared with the same hour of the first
+  day. It needs one day before it starts. It notices faults, such as temperatures in Fahrenheit, but not a usual change of
+  weather. After some weeks the season will set it off. Then accept the current weather as normal in the dashboard.
+- `scripts/update_weather_stations.py` updates the list of stations and their warning areas.
+
+## Watch the edits of Wikipedia
 
 ```bash
 PYTHONPATH=. python scripts/run_all.py --config configs/live_wikipedia.yaml
@@ -39,6 +53,8 @@ after they happened. It needs internet access and no account. Open http://localh
    **Use version 2**. From then on it flags edits that are likely to be undone.
 4. Every alert has a link to the edit, so you can judge for yourself.
 
+![Flagged Wikipedia edits with the reasons](images/wikipedia.png)
+
 - **Undone is not the same as bad.** Editors also disagree, and good edits get undone.
 - Editors are shown as a short code and not by name. The link does lead to the public page with their name.
 - If you read a lot or run it for long, Wikimedia asks for a contact: set `streaming.wikipedia.user_agent`.
@@ -46,7 +62,8 @@ after they happened. It needs internet access and no account. Open http://localh
 
 ## Describe your own
 
-1. Copy the closest file in `configs/use_cases`, for example to `configs/use_cases/orders.yaml`.
+1. Copy the closest file in `configs/use_cases`, for example to `configs/use_cases/orders.yaml`. The tests have
+   two more examples, for logins and for machines with sensors: `tests/use_cases`.
 2. Change the words and fields:
 
    ```yaml
@@ -110,8 +127,8 @@ single event or in how an entity behaves for a while.
 - **You need reports.** Without them it only finds what is unusual, which is often not what matters. In every
   labelled test, learning from reports was far better.
 - **Give it good inputs.** On real fraud, the learned model found 86% with good inputs and 8% with poor ones.
-- **Drift checks need a crowd.** They compare all recent events with earlier ones. A single machine wanders with
-  load and weather, and would raise them most of the time. `air_compressor.yaml` turns them off for this reason.
+- **Drift checks need a crowd.** They compare all recent events with earlier ones. If a single entity makes a large share of
+  them, it raises these checks all the time. `wikipedia.yaml` turns them off for this reason.
 - **Not for images, sound or free text**, and not for forecasts such as "this part fails in ten days".
 
 In the API, `fraud` stands for whatever you look for, in every use case: `kind=fraud`, `known_frauds`. When

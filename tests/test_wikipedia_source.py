@@ -179,7 +179,7 @@ def test_undone_edits_reach_the_feedback_store(tmp_path: Path) -> None:
 
 def test_the_source_needs_matching_fields(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
-    path.write_text(json.dumps({"use_case": "logins", "streaming": {"source": "wikipedia"}}), encoding="utf-8")
+    path.write_text(json.dumps({"use_case": "tests/use_cases/logins.yaml", "streaming": {"source": "wikipedia"}}), encoding="utf-8")
     with pytest.raises(ConfigError, match="wikipedia needs use_case wikipedia"):
         build_state(str(path), allow_restore=False)
 

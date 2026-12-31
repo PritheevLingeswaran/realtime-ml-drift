@@ -1,0 +1,94 @@
+{
+  "learned_from": {
+    "readings": 195668,
+    "during_a_warning": 12692,
+    "from": "2026-12-23 00:00",
+    "until": "2026-12-27 23:59"
+  },
+  "same_stations": {
+    "readings": 116154,
+    "during_a_warning": 7190,
+    "strongest_gusts_first": {
+      "average_precision": 0.12110036026493413,
+      "flagging 1%": {
+        "alerts": 1161,
+        "precision": 0.32127476313522824,
+        "recall": 0.05187760778859527
+      },
+      "flagging 5%": {
+        "alerts": 5807,
+        "precision": 0.2362665748234889,
+        "recall": 0.19082058414464534
+      }
+    },
+    "anomaly_model": {
+      "average_precision": 0.21994454111293985,
+      "flagging 1%": {
+        "alerts": 1161,
+        "precision": 0.26012058570198104,
+        "recall": 0.04200278164116829
+      },
+      "flagging 5%": {
+        "alerts": 5807,
+        "precision": 0.2131909764077837,
+        "recall": 0.1721835883171071
+      }
+    },
+    "learned_model": {
+      "average_precision": 0.3041023956190434,
+      "flagging 1%": {
+        "alerts": 1161,
+        "precision": 0.611541774332472,
+        "recall": 0.09874826147426982
+      },
+      "flagging 5%": {
+        "alerts": 5807,
+        "precision": 0.33717926640261753,
+        "recall": 0.27232267037552155
+      }
+    }
+  },
+  "other_stations": {
+    "readings": 58182,
+    "during_a_warning": 4027,
+    "strongest_gusts_first": {
+      "average_precision": 0.1776173712265419,
+      "flagging 1%": {
+        "alerts": 581,
+        "precision": 0.4939759036144578,
+        "recall": 0.07126893469083685
+      },
+      "flagging 5%": {
+        "alerts": 2909,
+        "precision": 0.30147817119284975,
+        "recall": 0.21777998510057114
+      }
+    },
+    "anomaly_model": {
+      "average_precision": 0.25702456029179205,
+      "flagging 1%": {
+        "alerts": 581,
+        "precision": 0.4027538726333907,
+        "recall": 0.05810777253538614
+      },
+      "flagging 5%": {
+        "alerts": 2909,
+        "precision": 0.24578893090409076,
+        "recall": 0.17755152719145767
+      }
+    },
+    "learned_model": {
+      "average_precision": 0.31349286078566957,
+      "flagging 1%": {
+        "alerts": 581,
+        "precision": 0.6523235800344234,
+        "recall": 0.09411472560218526
+      },
+      "flagging 5%": {
+        "alerts": 2909,
+        "precision": 0.3705740804400138,
+        "recall": 0.2676930717655823
+      }
+    }
+  }
+}

@@ -48,11 +48,6 @@ SOURCES = {
         "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip",
         "572e36277c2390fbfde10664750731e0a86f55e33470d91919085f0408e67bfb",
     ),
-    # Used by scripts/evaluate_machine.py.
-    "metro": (
-        "https://archive.ics.uci.edu/static/public/791/metropt+3+dataset.zip",
-        "aab991a970e58210de853bb8078ce0e63abb4d9412fdc5c79792dae3d8e1721a",
-    ),
 }
 CONFIGS = {
     "cards": "configs/public_cards.yaml",

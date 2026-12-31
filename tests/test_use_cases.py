@@ -21,7 +21,9 @@ from src.streaming.state_store import build_snapshot_payload, restore_snapshot_p
 from src.utils.config import load_config, load_yaml
 from src.utils.config_schema import ConfigError
 
-ALL = sorted(p.stem for p in Path("configs/use_cases").glob("*.yaml"))
+OWN = Path(__file__).parent / "use_cases"  # Not shipped, but the service has to work with them too.
+ALL = sorted(str(p) for folder in (Path("configs/use_cases"), OWN) for p in folder.glob("*.yaml"))
+LOGINS, MACHINES = str(OWN / "logins.yaml"), str(OWN / "machines.yaml")
 SETTINGS: dict[str, Any] = {
     "feature_engineering": {"window_seconds": 60},
     "model": {"warmup_events": 500, "isolation_forest": {"n_estimators": 50}},
@@ -41,7 +43,8 @@ def _config(tmp_path: Path, **more: Any) -> str:
 
 
 def _case(name: str) -> UseCase:
-    return UseCase.model_validate(load_yaml(f"configs/use_cases/{name}.yaml")["events"])
+    path = name if name.endswith(".yaml") else f"configs/use_cases/{name}.yaml"
+    return UseCase.model_validate(load_yaml(path)["events"])
 
 
 def _run(state: ServiceState, events: list) -> list[dict]:
@@ -79,10 +82,14 @@ def test_every_shipped_use_case_can_be_used(name: str, tmp_path: Path) -> None:
         described = client.get("/use_case").json()
         assert described["name"] == name and described["words"]["events"]
         assert "example" not in json.dumps(described)
-        assert client.get("/state").json()["features"] == len(_case(name).features)
+        # All that can be computed, or those that the use case picks.
+        path = name if name.endswith(".yaml") else f"configs/use_cases/{name}.yaml"
+        picked = load_yaml(path).get("feature_engineering", {}).get("features")
+        assert picked is None or set(picked) < set(_case(name).features)
+        assert client.get("/state").json()["features"] == len(picked or _case(name).features)
 
 
-@pytest.mark.parametrize("name", ["logins", "machines"])
+@pytest.mark.parametrize("name", [LOGINS, MACHINES])
 def test_the_whole_way_from_event_to_learned_model(name: str, tmp_path: Path) -> None:
     config = _config(tmp_path, use_case=name)
     app = create_app(config)
@@ -133,7 +140,7 @@ def test_the_api_accepts_only_events_of_its_use_case(tmp_path: Path) -> None:
         "event_id": "1", "ts": 1.0, "entity_id": "press 7", "temperature": -5.0, "vibration": 1.0,
         "pressure": 8.0, "current": 11.0, "mode": "running",
     }  # fmt: skip
-    with TestClient(create_app(_config(tmp_path, use_case="machines"))) as client:
+    with TestClient(create_app(_config(tmp_path, use_case=MACHINES))) as client:
         assert client.post("/score", json=reading).json()["status"] == "warming_up"
         refused = client.post("/score", json={**reading, "event_id": "2", "vibration": -1.0})
         assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["body", "vibration"]
@@ -145,23 +152,23 @@ def test_the_api_accepts_only_events_of_its_use_case(tmp_path: Path) -> None:
 
 def test_use_case_is_chosen_by_file_or_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert load_config(None).raw["use_case"] == "payments"
-    path = _config(tmp_path, use_case="logins")
+    path = _config(tmp_path, use_case=LOGINS)
     raw = load_config(path).raw
     assert set(raw["events"]["numbers"]) == {"failed_attempts"}  # Nothing left over from payments.
     # The file of the service wins over the use case, which wins over base.yaml.
     assert raw["feature_engineering"]["window_seconds"] == 60
-    monkeypatch.setenv("USE_CASE", "machines")
+    monkeypatch.setenv("USE_CASE", MACHINES)
     raw = load_config(path).raw
-    assert raw["drift"]["raw_inputs"]["numeric_fields"] == list(_case("machines").numbers)
+    assert raw["drift"]["raw_inputs"]["numeric_fields"] == list(_case(MACHINES).numbers)
 
     own = tmp_path / "mine.yaml"
-    own.write_text(json.dumps({"events": {**load_yaml("configs/use_cases/logins.yaml")["events"], "ids": {}}}))
+    own.write_text(json.dumps({"events": {**load_yaml(LOGINS)["events"], "ids": {}}}))
     monkeypatch.setenv("USE_CASE", str(own))
     assert load_config(None).raw["events"]["ids"] == {}
 
 
 def test_mistakes_in_a_use_case_are_explained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    events = load_yaml("configs/use_cases/machines.yaml")["events"]
+    events = load_yaml(MACHINES)["events"]
     number = {"label": "x", "plural": "x"}
     for change, message in (
         ({"numbers": {"ts": number}}, "fixed meaning: ts"),
