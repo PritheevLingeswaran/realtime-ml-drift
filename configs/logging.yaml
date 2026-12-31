@@ -1,3 +1,0 @@
-logging:
-  format: json
-  level: INFO
