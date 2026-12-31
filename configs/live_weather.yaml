@@ -18,6 +18,8 @@ streaming:
 
 feedback:
   label_delay_seconds: 600
+  # Official warnings are known. So an alert was wrong if there was none, at least in the USA.
+  problems_report_themselves: true
 
 shadow_model:
   # Stations send 20 to 300 readings per minute, so this takes between 5 and 40 minutes.
