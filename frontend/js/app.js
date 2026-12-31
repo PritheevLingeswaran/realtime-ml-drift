@@ -116,6 +116,7 @@ function showStatus() {
   $('statusMark').setAttribute('d', mood === 'changed' ? 'M24 13v14M24 34.5v.1' : mood === 'waiting' ? 'M15 24h.1M24 24h.1M33 24h.1' : 'M15 24.5l6.5 6.5L34 18');
   setText('headline', headline);
   setText('subline', subline);
+  if (source.about) setText('about', source.about); // A live page gets a new model from time to time.
   $('accept').hidden = !s.drift_active || source.recorded;
 
   // Slow streams are easier to read per minute.
@@ -154,7 +155,7 @@ function showStatus() {
     empty: s.model_ready ? `Waiting for ${words.events}` : 'The chart starts when the model is ready',
   });
   charts.rate.update(speed, { name: speedTitle, format: (v) => whole.format(Math.round(v)), min: 1 });
-  charts.lag.update(line('processing_lag_p95_seconds').map((p) => ({ t: p.t, v: p.v * 1000 })), {
+  charts.lag.update(line('processing_lag_p95_seconds').filter((p) => p.v !== null).map((p) => ({ t: p.t, v: p.v * 1000 })), {
     name: 'Time to answer',
     format: (v, axis) => (axis ? `${+v.toFixed(2)}` : `${v.toFixed(2)} ms`),
   });
@@ -177,11 +178,11 @@ function showFacts(s) {
     'Stream': { stopped: source.recorded ? 'Recorded' : `Off, ${words.events} come through the API` }[s.stream_status] ?? capital(s.stream_status),
     [`${capital(words.entities)} being watched`]: whole.format(s.tracked_entities),
     [`Inputs per ${words.event}`]: whole.format(s.features),
-    'Threshold adjusts itself': s.adaptation_frozen ? 'Paused by hand or overload' : s.drift_active ? 'Paused during the change' : 'Yes',
+    'Threshold adjusts itself': source.live ? 'Every hour' : s.adaptation_frozen ? 'Paused by hand or overload' : s.drift_active ? 'Paused during the change' : 'Yes',
     'Waiting in the queue': whole.format(s.queue_depth),
     [`${capital(words.events)} lost`]: whole.format(s.dropped_events_total),
     'Sent twice, counted once': whole.format(s.duplicate_events_total),
-    'State saved': s.last_snapshot_unix ? ago(s.last_snapshot_unix) : 'Not yet, or switched off',
+    [source.live ? 'Model made' : 'State saved']: s.last_snapshot_unix ? ago(s.last_snapshot_unix) : 'Not yet, or switched off',
   };
   $('facts').replaceChildren(...Object.entries(facts).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))));
 }
@@ -192,7 +193,7 @@ function showTable() {
   const rows = samples.slice(-60).reverse().map((p) => h('tr', {},
     ...[
       timeOf(p.t), percent(p.anomaly_rate, 2), perSecond.has(p.t) ? Math.round(perSecond.get(p.t)) : '–',
-      `${(p.processing_lag_p95_seconds * 1000).toFixed(2)} ms`, p.drift_score.toFixed(2), p.threshold.toFixed(4),
+      p.processing_lag_p95_seconds === null ? '–' : `${(p.processing_lag_p95_seconds * 1000).toFixed(2)} ms`, p.drift_score.toFixed(2), p.threshold.toFixed(4),
       p.drift_active ? 'Changed' : 'Normal',
     ].map((v) => h('td', {}, String(v)))));
   const names = ['Time', 'Flagged', 'Per second', 'Time to answer', 'Drift score', 'Threshold', 'Status'];
@@ -289,7 +290,7 @@ function showDetail() {
       h('button', { className: 'solid', 'data-answer': 'true' }, words.confirm),
       h('button', { className: 'quiet', 'data-answer': 'false' }, words.deny),
     ]
-    : [h('p', { className: 'done' }, `${answers.has(a.event_id) ? 'Your answer' : `Reported as ${words.problem}`}: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
+    : [h('p', { className: 'done' }, `${answers.has(a.event_id) ? 'Your answer' : `Reported as ${words.problem}`}: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded && answers.has(a.event_id) ? ' On this page, answers are not saved.' : ''}`)];
   $('detail').replaceChildren(
     h('h3', {}, `Why ${a.entity_id.split('|')[0]} was flagged`),
     h('div', { className: 'meta' }, severityMark(a), ...shown.map(([k, v]) => h('mark', {}, `${capital(useCase.categories[k].label)}: ${v}`)), ...facts.map((f) => h('span', {}, f)),
@@ -504,8 +505,9 @@ async function changeModel(button) {
 /* ---------- Start ---------- */
 
 function showSource(ok) {
-  $('source').className = `source ${!ok ? 'down' : source.recorded ? '' : 'live'}`;
-  $('source').querySelector('span').textContent = !ok ? 'No connection' : source.recorded ? 'Recording' : 'Live';
+  const live = !source.recorded || source.live;
+  $('source').className = `source ${!ok ? 'down' : live ? 'live' : ''}`;
+  $('source').querySelector('span').textContent = !ok ? 'No connection' : live ? 'Live' : 'Recording';
 }
 
 // Everything on the page that depends on what is watched.
@@ -535,6 +537,7 @@ function showUseCase() {
 }
 
 function useSource(next) {
+  source?.close?.();
   source = next;
   if (source.recorded) {
     $('notice').hidden = false;
