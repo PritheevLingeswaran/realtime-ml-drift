@@ -7,6 +7,10 @@ use_case: weather
 
 streaming:
   source: weather
+  ingestion:
+    # While it catches up, events wait in the queue, on a slow computer for many seconds. That is normal here,
+    # and must not stop the threshold from adjusting. The default of 5 seconds is for payments.
+    lag_circuit_breaker_seconds: 120
   idempotency:
     # A restart reads the last 24 hours again, about 210,000 readings. If fewer were remembered, the oldest
     # would count as new and push out the next ones, and so on: every reading would be counted twice.
@@ -17,6 +21,8 @@ streaming:
     poll_seconds: 60
 
 feedback:
+  # About three days. Each reading takes almost 1 KB on the disk. Readings during a warning are always kept.
+  max_events: 300000
   label_delay_seconds: 600
   # Official warnings are known. So an alert was wrong if there was none, at least in the USA.
   problems_report_themselves: true
