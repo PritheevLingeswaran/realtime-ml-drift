@@ -126,22 +126,22 @@ fraud. That needs real data with card ids. Two days in 2013 also say nothing abo
 
 Does the service recognise dangerous weather? The answers are the official warnings and advisories of the National
 Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. The models learned from five days (23 to
-27 December 2026) at 800 random stations: 195,668 readings, 12,461 of them during a warning. They were tested once on 28 to
+27 December 2026) at 800 random stations: 195,668 readings, 12,692 of them during a warning. They were tested on 28 to
 30 December, at the same stations and at 400 others that they had never seen. Model settings are those chosen for payments.
 
 | | Anomaly model | Strongest gusts first | Learned model |
 | --- | --- | --- | --- |
 | **Same stations**: 116,154 readings, 6.2% during a warning | | | |
-| Average precision | 0.22 | 0.12 | **0.31** |
-| Flagging 1%: precision | 25% | 32% | **64%** |
+| Average precision | 0.22 | 0.12 | **0.30** |
+| Flagging 1%: precision | 26% | 32% | **61%** |
 | Flagging 1%: recall | 4% | 5% | **10%** |
 | Flagging 5%: precision | 21% | 24% | **34%** |
-| Flagging 5%: recall | 17% | 19% | **28%** |
+| Flagging 5%: recall | 17% | 19% | **27%** |
 | **Stations never seen**: 58,182 readings, 6.9% during a warning | | | |
-| Average precision | 0.26 | 0.18 | **0.34** |
-| Flagging 1%: precision | 40% | 49% | **70%** |
-| Flagging 1%: recall | 6% | 7% | **10%** |
-| Flagging 5%: precision | 24% | 30% | **38%** |
+| Average precision | 0.26 | 0.18 | **0.31** |
+| Flagging 1%: precision | 40% | 49% | **65%** |
+| Flagging 1%: recall | 6% | 7% | **9%** |
+| Flagging 5%: precision | 25% | 30% | **37%** |
 | Flagging 5%: recall | 18% | 22% | **27%** |
 
 - **What it learned is not tied to a place.** It does as well at stations it has never seen. They are in the USA too,
@@ -151,6 +151,13 @@ Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. The 
 - **Eight days of one December** contain hardly any heat, hurricanes or tornadoes.
 - The hour of the day is no input. In a first version with one day of data, it was the main reason for alerts: the model
   had remembered when it had been foggy. That was changed before this test was run.
+- **The test was run twice.** The first time, most warnings of thunderstorms and tornadoes were missing, because they are
+  shorter than the two hours between two looks at the archive. With them the learned model reaches 61% and 65% instead of
+  64% and 70%. Nothing else was changed for the second run except how a visibility of 10 km or more is written.
+- **Drift.** With the usual limits, "the weather has changed" was on for 75 to 100% of the time from the second day on. New
+  limits were chosen on 27 to 29 December, and tested on 30 December with readings from the whole world: no false alarm.
+  Five faults put into that day were noticed after 15 to 55 minutes: temperatures in Fahrenheit, wind in m/s, visibility
+  in miles, half of the stations stuck at 0 °C, and fog everywhere. Seasons were not tested.
 - Advisories were added before the test too, because warnings alone covered only 0.1% of the readings of one day.
 
 ## Live edits of Wikipedia
