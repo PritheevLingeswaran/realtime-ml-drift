@@ -36,6 +36,7 @@ from src.streaming.state_store import (
     build_snapshot_payload,
     restore_snapshot_payload,
 )
+from src.streaming.weather_source import WeatherConfig, WeatherSource
 from src.streaming.wikipedia_source import Report, WikipediaConfig, WikipediaSource
 from src.utils.config import load_config
 from src.utils.config_schema import (
@@ -154,14 +155,17 @@ def _build_source(config: dict[str, Any], report: Report | None = None) -> tuple
         )
         return src, False
 
-    if scfg["source"] == "wikipedia":
+    if scfg["source"] in ("wikipedia", "weather"):
 
         async def nobody(labels: dict[str, bool]) -> list[str]:
             return []
 
-        cfg = WikipediaConfig(**scfg.get("wikipedia", {}))
         event_model = UseCase.model_validate(config["events"]).event_model()
-        return WikipediaSource(cfg, event_model, report or nobody), False
+        if scfg["source"] == "weather":
+            weather = WeatherConfig(**scfg.get("weather", {}))
+            return WeatherSource(weather, event_model, report or nobody), False
+        wikipedia = WikipediaConfig(**scfg.get("wikipedia", {}))
+        return WikipediaSource(wikipedia, event_model, report or nobody), False
 
     if scfg["source"] == "kafka":
         from src.streaming.kafka_source import KafkaConfig, KafkaEventSource
@@ -577,6 +581,7 @@ async def save_feedback(
     """Save which events were a problem. Returns the events found, and the ids that are unknown."""
     state.feedback.flush()
     found, unknown = await asyncio.to_thread(state.feedback.label, labels, actor)
+    state.alerts.confirm({label["event_id"]: label["is_fraud"] for label in found if label["was_flagged"]})
     for label in found:
         if label["is_new"]:
             m.FEEDBACK_TOTAL.labels(
@@ -606,7 +611,7 @@ async def train_shadow_model(
         raise ModelActionError("training is already running")
 
     def train_fraud_model() -> Scorer:
-        numeric = [*state.featurizer.enabled_features, "hour"]
+        numeric = [*state.featurizer.enabled_features, *(["hour"] if state.use_case.use_hour else [])]
         categorical = state.featurizer.categories
         data = state.feedback.training_data(required=[*numeric, *categorical])
         return train_and_test(data, numeric, categorical, state.feedback.cfg.min_frauds)
@@ -750,9 +755,10 @@ def _finalize_scored_event(
         )
         state.alerts.add(alert)
         m.ALERTS_EMITTED.labels(severity=sev).inc()
-    state.feedback.remember(
-        e.event_id, e.ts, float(score), bool(is_anom), state.models.live_version, row
-    )
+    if e.learn:
+        state.feedback.remember(
+            e.event_id, e.ts, float(score), bool(is_anom), state.models.live_version, row
+        )
 
     if drift_state.drift_evaluated:
         m.DRIFT_ALERT_TOTAL.inc()
