@@ -2,19 +2,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from scripts.evaluate_drift_scenarios import make_events
+from src.feedback.store import FeedbackStoreError
 from src.monitoring import metrics as m
+from src.monitoring.alerts import AlertStore
+from src.schemas.alert_schema import Alert
 from src.schemas.event_schema import Event
+from src.streaming import runner
 from src.streaming.runner import (
     _in_burn_in,
     build_state,
     process_events_batch,
     save_final_snapshot,
+    state_view,
 )
 
 
@@ -147,3 +153,61 @@ def test_alert_file_is_rotated(config: str, tmp_path: Path) -> None:
     sizes = [p.stat().st_size for p in tmp_path.glob("a.jsonl*")]
     assert len(sizes) == 2
     assert max(sizes) < 2300
+
+
+def test_a_new_model_never_gets_the_number_of_an_old_one(config: str) -> None:
+    state = build_state(config, allow_restore=False)
+    _process(state, make_events(state.config, "none", 1, 2500, 0, 0))
+    save_final_snapshot(state)
+    # The saved state is lost, but the events and what people said about them are not.
+    Path(state.snapshot_store.path).unlink()  # type: ignore[union-attr]
+    fresh = build_state(config)
+    assert fresh.models.live_version == 2  # Or the two models would be mixed up in /feedback/quality.
+    save_final_snapshot(fresh)
+    assert build_state(config).models.live_version == 2
+
+
+def _alert(i: int) -> Alert:
+    return Alert(
+        alert_id=f"a{i}", ts=i, entity_id="x", event_id=f"e{i}", score=1.0, threshold=0.9, severity="low", reason="r",
+        drift_state={}, metadata={},
+    )  # fmt: skip
+
+
+def test_smaller_alert_buffer_keeps_the_newest() -> None:
+    store = AlertStore(max_size=5, dedupe_size=5)
+    for i in range(5):
+        store.add(_alert(i))
+    smaller = AlertStore(max_size=2, dedupe_size=2)
+    smaller.load_state_dict(store.state_dict())
+    assert [a.event_id for a in smaller.list()] == ["e4", "e3"]
+
+
+def test_feedback_that_cannot_be_saved_does_not_stop_the_stream(config: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    state = build_state(config, allow_restore=False)
+    starts, answers = [], []
+
+    class Source:
+        def __init__(self, report: Any) -> None:
+            self.report = report
+
+        async def stream(self) -> Any:
+            starts.append(1)
+            answers.append(await self.report({"e1": True}))
+            for event in ():
+                yield event
+
+    def full(*_args: Any) -> None:
+        raise FeedbackStoreError("disk full")
+
+    monkeypatch.setattr(state.feedback, "label", full)
+    monkeypatch.setattr(runner, "_build_source", lambda _config, report: (Source(report), False))
+    asyncio.run(asyncio.wait_for(runner.run_stream_forever(state), 5))
+    assert (starts, answers, state.runtime.stream_status) == ([1], [["e1"]], "finished")
+
+
+def test_old_lag_is_forgotten(config: str) -> None:
+    state = build_state(config, allow_restore=False)
+    now = time.time()
+    state.runtime.lag_samples.extend([(now - 600, 2.5)] * 1000 + [(now, 0.001)] * 10)
+    assert state_view(state)["processing_lag_p95_seconds"] == 0.001
