@@ -61,6 +61,7 @@ class NumberField(_Part):
     def text(self, value: float, *, average: bool = False) -> str:
         # The average of whole numbers is rarely a whole number.
         decimals = max(1, self.decimals) if average else self.decimals
+        value = round(value, decimals) + 0.0  # Without this, -0.3 would become "-0".
         return f"{value:,.{decimals}f}{' ' if self.unit else ''}{self.unit}"
 
 
