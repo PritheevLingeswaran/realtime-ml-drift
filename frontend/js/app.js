@@ -204,6 +204,9 @@ function showTable() {
 
 const level = (a) => (a.severity === 'critical' ? 'high' : a.severity);
 
+// What this tab has answered, or else what the service has heard from others.
+const answerTo = (a) => answers.get(a.event_id) ?? a.confirmed ?? undefined;
+
 function severityMark(a) {
   const bars = { low: 1, medium: 2, high: 3 }[level(a)];
   const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -227,7 +230,7 @@ function matching() {
 
 function showAlerts() {
   const rows = matching().slice(0, 100).map((a) => {
-    const answer = answers.get(a.event_id);
+    const answer = answerTo(a);
     const more = a.reasons.length > 1 ? `and ${plural(a.reasons.length - 1, 'more reason')}` : '';
     const button = h('button', { 'data-event': a.event_id },
       h('b', {}, mainReason(a)), h('time', {}, when(a.ts)),
@@ -273,14 +276,14 @@ function showDetail() {
   }
   const facts = Object.entries(a.metadata ?? {}).filter(([, v]) => v !== 'unknown')
     .map(([k, v]) => `${useCase.categories[k]?.label ?? k}: ${String(v).replaceAll('_', ' ')}`);
-  const answer = answers.get(a.event_id);
+  const answer = answerTo(a);
   const answering = answer === undefined
     ? [
       h('p', {}, 'Was this a real problem? Your answer teaches the next model.'),
       h('button', { className: 'solid', 'data-answer': 'true' }, words.confirm),
       h('button', { className: 'quiet', 'data-answer': 'false' }, words.deny),
     ]
-    : [h('p', { className: 'done' }, `Your answer: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
+    : [h('p', { className: 'done' }, `${answers.has(a.event_id) ? 'Your answer' : `Reported as ${words.problem}`}: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded ? ' In this recording, answers are not saved.' : ''}`)];
   $('detail').replaceChildren(
     h('h3', {}, `Why ${a.entity_id.split('|')[0]} was flagged`),
     h('div', { className: 'meta' }, severityMark(a), ...facts.map((f) => h('span', {}, f)),
