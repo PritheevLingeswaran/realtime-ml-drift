@@ -54,6 +54,8 @@ class NumberField(_Part):
     # What to follow per entity: the total, the average, the variation, and how far the value is from
     # the entity's own average. A total makes sense for money, but not for a temperature.
     follow: list[Literal["sum", "mean", "std", "change"]] = ["sum", "mean", "std"]
+    # Suggested where the dashboard asks for a value.
+    typical: float | None = None
     example: NumberExample | None = None
 
     def text(self, value: float, *, average: bool = False) -> str:
