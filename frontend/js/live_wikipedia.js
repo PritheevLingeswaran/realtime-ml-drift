@@ -129,7 +129,7 @@ async function changesSince(since) {
 export class LiveWikipedia extends LivePage {
   static file = 'live-data-wikipedia/wikipedia.json';
   static tooOld = 24 * 3600;
-  static renewAfter = 4 * 3600; // A new model is made every three hours.
+  static renewAfter = 4 * 3600; // A new model is made every three hours at best.
 
   constructor(packed) {
     super(packed);
