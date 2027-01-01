@@ -27,6 +27,8 @@ hash. Raw results are in `artifacts/public_data`.
 There is no result for real fraud *with card ids*. The best public dataset for that, IEEE-CIS, needs a
 Kaggle login and acceptance of its rules.
 
+The two weather results and the Wikipedia Thursday were run again after bugs were fixed. The other tests were run once.
+
 ## Fraud alerts
 
 Settings were chosen on January to September of `cards`. The results are for October to March, which
