@@ -181,7 +181,7 @@ def test_the_file_has_everything_the_page_shows(compared: dict[str, Any]) -> Non
 def test_the_pages_read_only_from_known_places() -> None:
     code = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "frontend/js").glob("*.js"))
     hosts = set(re.findall(r"https://([^/'`]+)/", code))
-    expected = {"raw.githubusercontent.com", "mesonet.agron.iastate.edu", "api.weather.gov", "en.wikipedia.org"}
+    expected = {"raw.githubusercontent.com", "mesonet.agron.iastate.edu", "api.weather.gov", "en.wikipedia.org", "stream.wikimedia.org"}
     assert hosts == expected
     passed_on = json.loads((ROOT / "frontend/vercel.json").read_text(encoding="utf-8"))["rewrites"]
     assert [r["source"] for r in passed_on] == ["/live/readings"]
@@ -266,22 +266,41 @@ def test_the_wikipedia_page_is_like_the_service(tmp_path: Path) -> None:
 
     names = [*case.numbers, *case.categories, *case.ids]
     before = [{"event_id": e.event_id, "ts": e.ts, "entity_id": e.entity_id, "fields": {n: getattr(e, n) for n in names}} for e in events[-2400:]]
-    page = _page(tmp_path, "wikipedia", {"packed": packed, "before": before, "changes": [_in_the_list(e) for e in later], "now": time.time()})
-
-    scored = {s["event_id"]: s for s in page["scored"]}
+    given = {"packed": packed, "before": before, "changes": [], "now": time.time()}
+    bot = _in_the_streams(later[0])
+    bot["performer"]["is_bot"] = True
+    other_wiki = {**_in_the_streams(later[1]), "wiki_id": "dewiki"}
+    heard = [{"event": e, "tags": []} for e in (bot, other_wiki, {**bot, "page_change_kind": "move"})]
+    heard += [{"event": _in_the_streams(e), "tags": e["tags"]} for e in later]
     service = {o["event_id"]: o for o in out}
-    assert set(scored) == set(service) and len(scored) == len(later)
-    for e in new:
-        row = scored[e.event_id]["row"]
-        for name in (*case.numbers, *case.categories):
-            assert row[name] == getattr(e, name), (e.event_id, name)
-        assert scored[e.event_id]["score"] == pytest.approx(service[e.event_id]["score"], abs=1e-9), e.event_id
-    _same_alerts(page, service, alerts, at_least=5)
+    # The list of recent changes, and the streams that the page listens to if the list is refused.
+    for more in ({"changes": [_in_the_list(e) for e in later]}, {"heard": heard}):
+        page = _page(tmp_path, "wikipedia", {**given, **more})
+        scored = {s["event_id"]: s for s in page["scored"]}
+        assert set(scored) == set(service) and len(scored) == len(later)
+        for e in new:
+            row = scored[e.event_id]["row"]
+            for name in (*case.numbers, *case.categories):
+                assert row[name] == getattr(e, name), (e.event_id, name)
+            assert scored[e.event_id]["score"] == pytest.approx(service[e.event_id]["score"], abs=1e-9), e.event_id
+        _same_alerts(page, service, alerts, at_least=5)
 
     # The file is public for good, so it must not point at anyone's edit.
     text = json.dumps(packed)
     assert "Editor" not in text and "editor " not in text and str(history[-1]["id"]) not in text
     assert "mw-reverted" not in text
+
+
+@pytest.mark.parametrize("name", ["weather", "wikipedia"])
+def test_the_website_has_its_own_model(name: str, compared: dict[str, Any]) -> None:
+    """For the case that the newest one cannot be loaded."""
+    own = json.loads((ROOT / f"frontend/models/{name}.json").read_text(encoding="utf-8"))
+    config = load_yaml(f"configs/use_cases/{'wikipedia_page' if name == 'wikipedia' else name}.yaml")["events"]
+    case = UseCase.model_validate(config)
+    assert own["numbers"] == list(case.numbers) and own["use_case"]["name"] == name
+    assert own["state"]["model_kind"] == "fraud" and own["model"]["trees"]
+    everywhere = set(compared["packed"]) - {"stations", "samples", "alerts"}
+    assert everywhere <= set(own)
 
 
 def test_edits_are_kept_between_two_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
