@@ -31,14 +31,18 @@ How many of the flagged 1% were right, on real data the model had not seen:
 
 | Test | Best simple alternative | This project |
 | --- | ---: | ---: |
-| Weather, same stations, next three days | 32% | **61%** |
-| Weather, 400 new stations | 49% | **65%** |
+| Weather in the USA, a stormy week in December | 34% | **62%** |
+| Weather in the USA, four periods in December | 18% | **25%** |
+| Weather in the USA, July | 9% | **23%** |
+| Weather in Canada, four periods in December | **35%** | 24% |
+| Weather in Europe, December | 20% | 20% |
 | Wikipedia, Thursday | 30% | **51%** |
 | Wikipedia, Sunday | 20% | **42%** |
 
 Right means: under an official warning, or undone later. The alternatives are the strongest gusts, and Wikipedia's own score,
-which has a harder task. At this setting most cases are missed: it finds about 10% of the readings under a warning, and 12% to
-19% of the undone edits. The smaller Wikipedia model of the website reaches about 40%.
+which has a harder task. So for weather, learning from warnings helps in the USA, where the warnings come from, and not elsewhere. In calm
+weeks, most alerts are false. At this setting most cases are missed: it finds 7 to 9% of the readings under a warning in the December
+and July tests, and 12% to 19% of the undone edits. The smaller Wikipedia model of the website reaches about 40%.
 [All tests and their limits](docs/evaluation_public_data.md)
 
 ## How It Works
@@ -79,7 +83,8 @@ Open http://localhost:8000. It first reads the last hours, which takes two to th
 ## Limits
 
 - An official warning is not the same as danger, and an undone edit is not always bad.
-- The weather test covers eight days in one December, at stations in the USA.
+- Outside the USA, weather alerts are no better than simply flagging the strongest gusts.
+- A weather model gets old: one from December was no better than the simple rule in July. So it is trained again all the time.
 - The website scores only while someone looks at it.
 - The service runs as one instance per stream.
 
