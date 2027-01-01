@@ -89,7 +89,7 @@ export class WeatherEngine extends Scorer {
   }
 
   // The features come from the readings before this one, and only then it is added to the averages. The readings
-  // that are older than a day are not taken out: the page starts from an hour ago at most, most of the time.
+  // that are older than a day are not taken out: the page starts from some hours ago at most, most of the time.
   score(reading, now) {
     const station = this.stations[reading.station];
     if (!station || !(station.last < reading.ts && reading.ts <= now + MAX_AHEAD_S)) return null;
@@ -131,7 +131,7 @@ async function archived(since, stations) {
 export class LiveWeather extends LivePage {
   static file = 'live-data/weather.json';
   static tooOld = 12 * 3600;
-  static renewAfter = 4500; // A new model is made every hour.
+  static renewAfter = 4500; // A new model is made every hour at best.
 
   constructor(packed) {
     super(packed);
