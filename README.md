@@ -11,9 +11,7 @@ why, and learns from what turns out to be true.
 ![Prometheus](https://img.shields.io/badge/Prometheus-Metrics-E6522C)
 ![Docker](https://img.shields.io/badge/Docker-Containerized-2496ED)
 
-![The dashboard watching weather stations, then Wikipedia](docs/images/dashboard.gif)
-
-*Live weather and live edits of 1 January 2027, sped up.*
+[![Play the video: how DriftGuard works, explained in 5 minutes](docs/images/video.jpg)](https://realtime-ml-drift.vercel.app/video/driftguard.mp4)
 
 ## What It Does
 
@@ -22,6 +20,10 @@ why, and learns from what turns out to be true.
 3. **Learns** from official storm warnings and from edits that other editors undo. A new model first runs silently, and is
    used only after a person approves it.
 4. **Notices drift:** when the data in general changes, it warns that the model may no longer fit.
+
+![The dashboard watching weather stations, then Wikipedia](docs/images/dashboard.gif)
+
+*Live weather and live edits of 1 January 2027, sped up.*
 
 It does not forecast the weather, and it cannot tell whether a fact is true. For your safety, follow official warnings.
 
