@@ -1,5 +1,25 @@
 # Demo
 
+## Run it yourself
+
+The [README](../README.md#run-it) has the first steps.
+
+**On Windows**, the first start installs what is needed and takes a few minutes. Then your browser opens with the live weather.
+For Wikipedia, run `start_windows.bat wikipedia` in a terminal.
+
+**On Mac and Linux**, use `configs/live_wikipedia.yaml` for Wikipedia. It downloads almost 2 GB at the first start and about
+300 MB per hour.
+
+**To let it learn**, unlock "It learns from your answers" with the key `change-me` and press **Train on reports**. The new model
+first has to score 1,000 new readings silently, which takes between 5 and 40 minutes. Then press **Use version 2**.
+
+**To run the tests**, which need no internet:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
 ## Grafana dashboard
 
 ```bash
