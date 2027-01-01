@@ -7,7 +7,7 @@ let engine;
 let events;
 if (page === 'weather') {
   const { WeatherEngine, readingsBefore, readingsNow } = await import(`${folder}/live_weather.js`);
-  engine = new WeatherEngine(given.packed);
+  engine = new WeatherEngine(given.packed, given.opened);
   events = [...readingsBefore(given.archive, engine.stations), ...readingsNow(given.newest)];
 } else {
   const { WikipediaEngine, codeOf, toFields } = await import(`${folder}/live_wikipedia.js`);
@@ -19,4 +19,4 @@ if (page === 'weather') {
   }
 }
 const scored = events.map((e) => engine.score(e, given.now)).filter(Boolean);
-console.log(JSON.stringify({ scored, processed: engine.processed }));
+console.log(JSON.stringify({ scored, processed: engine.processed, stations: engine.stations }));
