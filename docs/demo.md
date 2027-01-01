@@ -30,8 +30,8 @@ the admin key (`change-me` in the demo).
 
 https://realtime-ml-drift.vercel.app has no server, and is live anyway:
 
-1. GitHub trains the models: the weather every hour (`.github/workflows/live.yml`), Wikipedia every three hours
-   (`live_wikipedia.yml`). `scripts/publish_live.py` and `publish_live_wikipedia.py` score the last day, learn from official
+1. GitHub trains the models: the weather every hour at best (`.github/workflows/live.yml`), Wikipedia every three hours at
+   best (`live_wikipedia.yml`). `scripts/publish_live.py` and `publish_live_wikipedia.py` score the last day, learn from official
    warnings and undone edits, and pack the model into one file, on the branches `live-data` and `live-data-wikipedia`.
 2. The page loads that file (0.4 and 0.1 MB) and what has happened since then.
 3. About once a minute it fetches what is new and scores it in the browser (`frontend/js/live_*.js`). `tests/test_live_page.py`
@@ -40,15 +40,19 @@ https://realtime-ml-drift.vercel.app has no server, and is live anyway:
 If a source does not answer, or the model is missing or too old, the page plays the recording.
 
 - **Weather** comes from aviationweather.gov, passed on by Vercel (`frontend/vercel.json`), or else from the archive of Iowa State
-  University, which is some minutes behind. Averages can go back an hour or two more than a day.
+  University, which is some minutes behind. Averages can go back some hours more than a day.
 - **Wikipedia** comes from its [list of recent changes](https://www.mediawiki.org/wiki/API:RecentChanges). That is about 0.03 MB per
   minute instead of 5, but it does not say how many words and sources changed. So the model of the page is a smaller one: in the
   tests on two days, 39% and 40% of the flagged edits were undone, compared with 51% and 42% for the full one. Wikipedia limits
   how much one address may ask, so the page can fall back to the recording in a large office.
 - The edits of the last day are kept in the cache of GitHub Actions, without names. The published files name no edit and no editor.
 - The threshold and the drift score are those of the last training.
-- GitHub can start scheduled runs late, and stops them after 60 days without activity in the repository. They then have to be
-  switched on again under Actions.
+- GitHub skips many scheduled runs: with one per hour, it started two in the first ten hours. So both workflows are now
+  scheduled three times an hour, and stop after a few seconds if the model is still new (`.github/model_age.sh`). How often
+  GitHub really starts them is up to GitHub. The page needs a weather model of the last 12 hours, and a Wikipedia model of the
+  last 24.
+- GitHub stops scheduled runs after 60 days without activity in the repository. They then have to be switched on again under
+  Actions.
 - Each `live-data` branch holds a single commit that is replaced every time.
 
 A copy without a service, such as the one on Vercel, plays recordings of the weather and of Wikipedia (`frontend/demo`) if there is nothing live
