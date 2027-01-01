@@ -128,7 +128,7 @@ async function changesSince(since) {
 
 export class LiveWikipedia extends LivePage {
   static file = 'live-data-wikipedia/wikipedia.json';
-  static tooOld = 24 * 3600;
+  static tooOld = 72 * 3600;
   static renewAfter = 4 * 3600; // A new model is made every three hours at best.
 
   constructor(packed) {
@@ -136,7 +136,7 @@ export class LiveWikipedia extends LivePage {
     this.engine = new WikipediaEngine(packed);
     this.accounts = new Map();
     this.confirmedAt = 0;
-    this.about = `This is live. Your browser reads the recent changes of English Wikipedia about once a minute and scores them itself. The model learned at ${this.madeAt} from edits which other editors undid. A flagged edit needs a look. That does not mean that it is wrong.`;
+    this.about = `This is live. Your browser reads the recent changes of English Wikipedia about once a minute and scores them itself. The model learned ${this.madeAt} from edits which other editors undid. A flagged edit needs a look. That does not mean that it is wrong.`;
   }
 
   async #edits(changes, now, scoreSince) {
