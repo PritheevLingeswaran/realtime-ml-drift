@@ -65,6 +65,7 @@ https://realtime-ml-drift.vercel.app has no server, and is live anyway:
 | The model cannot be loaded | uses the copy in `frontend/models`, which is part of the website |
 | The official weather file | reads the archive of Iowa State University |
 | Wikipedia's list of recent changes | listens to Wikipedia's official streams |
+| A file of the page itself does not arrive | waits for the website, and loads once more |
 | All sources of a page at once | says "Reconnecting", tries again every minute, and goes on by itself |
 
 - **Weather** comes from aviationweather.gov, passed on by Vercel (`frontend/vercel.json`), or else from the archive of Iowa State

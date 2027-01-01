@@ -56,3 +56,11 @@ def test_the_website_never_plays_a_recording() -> None:
     """It shows live data, or says that it is connecting again."""
     code = "".join(p.read_text(encoding="utf-8") for p in (FRONTEND / "js").glob("*.js"))
     assert "recording" not in code.lower() and not (FRONTEND / "demo").exists()
+
+
+def test_the_page_starts_again_if_a_file_is_missing() -> None:
+    page = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    assert re.findall(r'<script[^>]* src="([^"]+)"', page) == ["js/start.js"]
+    start = (FRONTEND / "js/start.js").read_text(encoding="utf-8")
+    # A normal import would stop this file too if one of the others does not arrive.
+    assert "await import('./app.js')" in start and not re.search(r"^import ", start, flags=re.M)
