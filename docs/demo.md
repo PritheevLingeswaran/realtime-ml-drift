@@ -72,8 +72,8 @@ If a source does not answer, or the model is missing or too old, the page plays 
   after a few seconds.
 - **The page does not need a punctual timer.** It stays live with a model of up to three days. Of the weather, it then loads only
   the last 12 hours, and older averages count as little as six readings. Flagging 1%, 57 to 58% of the alerts are right with a
-  model of two or three days, compared with 63% for the service. Without that change it was 50% after one day. Wikipedia changes
-  faster: 34% with a model of four days, compared with 48%. `scripts/evaluate_page_models.py` measures both.
+  model of two or three days, compared with 63% for the service. Without that change it was 50% after one day. For
+  Wikipedia, it is 34% with a model of four days, compared with 39%. `scripts/evaluate_page_models.py` measures both.
 - GitHub stops scheduled runs after 60 days without activity in the repository. They then have to be switched on again under
   Actions.
 - Each `live-data` branch holds a single commit that is replaced every time.
