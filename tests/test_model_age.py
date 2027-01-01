@@ -24,13 +24,15 @@ def test_a_new_model_is_made_only_if_the_last_one_is_old(tmp_path: Path, minutes
     gh.chmod(0o755)
     output = tmp_path / "output"
     env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "a/b"}
-    subprocess.run([ROOT / ".github/model_age.sh", "live-data", "50"], env=env, check=True, capture_output=True)
-    assert output.read_text(encoding="utf-8") == f"old={old}\n"
+    subprocess.run([ROOT / ".github/model_age.sh", "weather", "live-data", "50"], env=env, check=True, capture_output=True)
+    assert output.read_text(encoding="utf-8") == f"weather={old}\n"
 
 
-@pytest.mark.parametrize(("name", "branch"), [("live", "live-data"), ("live_wikipedia", "live-data-wikipedia")])
-def test_the_workflows_check_the_branch_they_publish(name: str, branch: str) -> None:
-    jobs = load_yaml(f".github/workflows/{name}.yml")["jobs"]
-    assert jobs["check"]["steps"][-1]["run"].split()[:2] == [".github/model_age.sh", branch]
-    assert jobs["publish"]["steps"][-1]["run"].split()[-1] == branch
-    assert jobs["publish"]["needs"] == "check" and "old == 'true'" in jobs["publish"]["if"]
+def test_the_workflow_checks_the_branches_it_publishes() -> None:
+    jobs = load_yaml(".github/workflows/live.yml")["jobs"]
+    checks = [line.split()[1:] for line in jobs["check"]["steps"][-1]["run"].splitlines()]
+    assert [name for name, _, _ in checks] == ["weather", "wikipedia"]
+    for name, branch, _ in checks:
+        assert jobs[name]["steps"][-1]["run"].split()[-1] == branch
+        assert jobs[name]["needs"] == "check" and jobs[name]["if"] == f"needs.check.outputs.{name} == 'true'"
+        assert name in jobs["check"]["outputs"]

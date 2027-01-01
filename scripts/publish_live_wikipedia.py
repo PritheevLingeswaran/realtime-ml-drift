@@ -2,7 +2,7 @@
 
     python scripts/publish_live_wikipedia.py --out live-data/wikipedia.json --keep data/external/page_edits.jsonl
 
-.github/workflows/live_wikipedia.yml runs this every few hours, see docs/demo.md. The streams of a whole day are
+.github/workflows/live.yml runs this every few hours, see docs/demo.md. The streams of a whole day are
 almost 8 GB, so the edits are kept between two runs, as few numbers and without names, and only the hours since
 the last run are read. The file for the website has no single edit in it, only the model.
 

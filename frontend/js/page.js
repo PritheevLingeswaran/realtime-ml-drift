@@ -4,7 +4,7 @@
 const PACKED = 'https://raw.githubusercontent.com/PritheevLingeswaran/realtime-ml-drift/';
 const FETCH_EVERY_S = 60;
 const SPREAD_S = 45; // New events are shown evenly over this time, not all at once.
-const RENEW_EVERY_S = 600;
+const RENEW_EVERY_S = 1800;
 export const SAMPLE_S = 10;
 
 export async function load(url, seconds = 25) {
@@ -31,18 +31,21 @@ export class LivePage {
     this.fetchedAt = this.renewedAt = 0;
   }
 
-  static async prepared() {
-    const packed = await (await load(PACKED + this.file)).json();
+  static async newestModel() {
+    return (await load(PACKED + this.file)).json();
+  }
+
+  static async prepared(packed) {
     const now = Date.now() / 1000;
     if (now - packed.until > this.tooOld) throw new Error('the model is too old');
-    const page = new this(packed);
+    const page = new this(packed, now);
     page.fetchedAt = now;
     await page.catchUp(now);
     return page;
   }
 
   static async open() {
-    const page = await this.prepared();
+    const page = await this.prepared(await this.newestModel());
     page.timer = setInterval(() => page.#tick(), 1000);
     return page;
   }
@@ -54,7 +57,8 @@ export class LivePage {
   get madeAt() {
     const made = new Date(this.packed.made_at * 1000);
     const day = Date.now() - made > 12 * 3600 * 1000 ? { day: 'numeric', month: 'long' } : {};
-    return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...day }).format(made);
+    const text = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', ...day }).format(made);
+    return `${day.day ? 'on' : 'at'} ${text}`;
   }
 
   sample(known) {
@@ -114,8 +118,9 @@ export class LivePage {
   // A page that stays open looks for a new model from time to time.
   async #renew(now) {
     this.renewedAt = now;
-    const next = await this.constructor.prepared();
-    if (next.packed.made_at <= this.packed.made_at) return;
+    const packed = await this.constructor.newestModel();
+    if (packed.made_at <= this.packed.made_at) return;
+    const next = await this.constructor.prepared(packed);
     // The functions of the other object would go on looking at that one, so only its data is taken over.
     for (const [key, value] of Object.entries(next)) {
       if (typeof value !== 'function' && !['timer', 'renewedAt', 'busy'].includes(key)) this[key] = value;
