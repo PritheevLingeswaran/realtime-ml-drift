@@ -147,13 +147,6 @@ def read(folder: Path, case: UseCase) -> tuple[list[BaseEvent], dict[str, float]
     return events, undone_at
 
 
-def load(folder: Path, case: UseCase) -> list[tuple[BaseEvent, bool]]:
-    """Edits, and whether they were undone, without the last hours."""
-    events, undone_at = read(folder, case)
-    end = max(e.ts for e in events) - LEFT_OUT_HOURS * 3600
-    return [(e, e.event_id in undone_at) for e in events if e.ts <= end]
-
-
 def evaluate(folder: Path) -> dict[str, Any]:
     state = build_state(CONFIG, allow_restore=False)
     events, undone_at = read(folder, state.use_case)
