@@ -12,13 +12,21 @@ smaller model, because the full streams are too large for a browser.
 No. It notices dangerous or unusual weather as it happens. Forecasting needs satellites, physics and huge computers.
 
 **How does it know what is dangerous?**
-From official warnings and advisories for wind, snow, ice, fog, heat, cold and storms. They exist here for the USA only.
+From official warnings and advisories for wind, snow, ice, fog, heat, cold and storms. The service uses those of the USA.
 Stations elsewhere are watched but not learned from. A storm in another country without a known warning would
 otherwise teach the model that storms are harmless.
 
-**Then why should it work in the rest of the world?**
-I tested it at 400 stations it had never seen, and it was as good there. They were in the USA too, though. Other
-climates are not tested.
+**Does it work in the rest of the world?**
+Not better than a simple rule. I compared it with the official warnings of Canada and Europe. Flagging the strongest gusts was as good
+or better. Learning from Canadian warnings did not change that, so I left it out.
+
+**Does it work in summer?**
+Yes, but less well: in July, 23 to 29% of the alerts were right, and 9 to 10% with the simple rule. It has to learn from recent weather
+for that. A model from December was no better than the simple rule.
+
+**Why are the numbers so different from week to week?**
+In calm weeks there is hardly any dangerous weather to find. My first test was in a stormy week and gave 61%. Over four periods in
+December it is 25%, and 18% with the simple rule. That is why I test several periods and several random choices of stations.
 
 **Can it tell whether something on Wikipedia is true or fake?**
 No program can do that reliably. It finds the edits that most need a human check and says why, for example: a new

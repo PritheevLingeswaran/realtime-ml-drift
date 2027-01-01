@@ -13,6 +13,7 @@ PYTHONPATH=. python scripts/evaluate_fraud_model.py --reported 0.4
 PYTHONPATH=. python scripts/evaluate_real_fraud.py
 PYTHONPATH=. python scripts/evaluate_wikipedia.py     # collects 36 hours of edits first, about 13 GB
 PYTHONPATH=. python scripts/evaluate_weather.py --days 9     # collects past days first
+PYTHONPATH=. python scripts/evaluate_weather_abroad.py       # the script says what to collect first
 ```
 
 Files are downloaded to `data/external` (not part of this repository) and checked against a known
@@ -27,7 +28,7 @@ hash. Raw results are in `artifacts/public_data`.
 There is no result for real fraud *with card ids*. The best public dataset for that, IEEE-CIS, needs a
 Kaggle login and acceptance of its rules.
 
-The two weather results and the Wikipedia Thursday were run again after bugs were fixed. The other tests were run once.
+The weather in December and the Wikipedia Thursday were run again after bugs were fixed. The other tests were run once.
 
 ## Fraud alerts
 
@@ -127,39 +128,70 @@ fraud. That needs real data with card ids. Two days in 2013 also say nothing abo
 ## Weather of the world
 
 Does the service recognise dangerous weather? The answers are the official warnings and advisories of the National
-Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. The models learned from five days (23 to
-27 December 2026) at 800 random stations: 195,668 readings, 12,692 of them during a warning. They were tested on 28 to
-30 December, at the same stations and at 400 others that they had never seen. Model settings are those chosen for payments.
+Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. Model settings are those chosen for payments.
 
-| | Anomaly model | Strongest gusts first | Learned model |
-| --- | --- | --- | --- |
-| **Same stations**: 116,154 readings, 6.2% during a warning | | | |
-| Average precision | 0.22 | 0.12 | **0.30** |
-| Flagging 1%: precision | 26% | 32% | **61%** |
-| Flagging 1%: recall | 4% | 5% | **10%** |
-| Flagging 5%: precision | 21% | 24% | **34%** |
-| Flagging 5%: recall | 17% | 19% | **27%** |
-| **Stations never seen**: 58,182 readings, 6.9% during a warning | | | |
-| Average precision | 0.26 | 0.18 | **0.31** |
-| Flagging 1%: precision | 40% | 49% | **65%** |
-| Flagging 1%: recall | 6% | 7% | **9%** |
-| Flagging 5%: precision | 25% | 30% | **37%** |
-| Flagging 5%: recall | 18% | 22% | **27%** |
+**In short:** learning from warnings is better than a simple rule in most periods in the USA, in summer and in winter. How many
+alerts are right depends above all on how much dangerous weather there is: from 4% to 62% in these tests. In Canada and Europe, the model is not
+better than the simple rule.
 
-- **What it learned is not tied to a place.** It does as well at stations it has never seen. They are in the USA too,
-  so this says little about other climates.
-- **Most readings under a warning are not flagged.** Warnings cover large areas and start hours early, so many of
-  those readings are harmless. That limits every method here.
-- **Eight days of one December** contain hardly any heat, hurricanes or tornadoes.
+Weather comes in regions, so a single random choice of stations can be lucky or unlucky. All numbers here are averages of
+five choices, with the lowest and the highest in brackets. They are the share of right alerts when flagging the 1% of which each is
+most sure. "Right" means that there was an official warning.
+
+### In the USA
+
+The models learned from five days at 800 stations and were tested on the next three days.
+
+| Tested on | During a warning | Strongest gusts first | Anomaly model | Learned model |
+| --- | ---: | ---: | ---: | ---: |
+| 28 to 30 December 2026, same stations | 6.7% | 39% (32-45) | 31% (26-38) | **60%** (49-67) |
+| 28 to 30 December 2026, 400 other stations | 7.0% | 34% (25-49) | 25% (9-40) | **62%** (52-74) |
+| 16 to 18 July 2026, same stations | 4.0% | 10% (8-11) | 7% (6-8) | **29%** (16-36) |
+| 16 to 18 July 2026, 400 other stations | 3.6% | 9% (6-12) | 7% (5-10) | **23%** (17-31) |
+| July, with the model that learned in December | 3.6% | 9% (6-12) | | 10% (6-17) |
+
+- **Training again matters.** In July, a model from December is no better than the simple rule.
+- **What it learned is not tied to a place.** In December it does as well at stations it has never seen.
+- **Most readings under a warning are not flagged:** it finds 7 to 9% of them. Warnings cover large areas and start hours early,
+  so many of those readings are harmless. That limits every method here.
+
+### In Canada and Europe
+
+The official warnings came from Environment and Climate Change Canada and from EUMETNET - MeteoAlarm, for the same kinds of weather.
+All stations in the test were new to the models. `scripts/evaluate_weather_abroad.py` has the details.
+
+| Tested on, in December 2026 | During a warning | Strongest gusts first | Anomaly model | Learned in the USA | Learned in the USA and Canada |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| USA, 10 to 12 | 1.2% | **10%** (6-16) | 6% (0-14) | 4% (1-9) | 2% (0-4) |
+| USA, 18 to 20 | 0.6% | 3% (0-7) | 4% (0-10) | **9%** (1-18) | 9% (2-17) |
+| USA, 26 to 28 | 2.5% | 46% (40-54) | 47% (35-61) | **53%** (45-69) | 50% (43-63) |
+| USA, 29 to 31 | 6.2% | 11% (4-14) | 3% (0-4) | **31%** (26-34) | 30% (26-34) |
+| *USA, all four* | | *18%* | *15%* | ***25%*** | *23%* |
+| Canada, 10 to 12 | 7.0% | 40% (14-61) | **60%** (56-70) | 21% (3-54) | 38% (24-62) |
+| Canada, 18 to 20 | 2.2% | **20%** (1-33) | 19% (4-37) | 10% (1-22) | 10% (3-18) |
+| Canada, 26 to 28 | 2.9% | **27%** (4-49) | 26% (15-49) | 17% (11-26) | 13% (3-22) |
+| Canada, 29 to 31 | 7.8% | 50% (39-60) | 49% (41-56) | 49% (31-71) | 50% (23-86) |
+| *Canada, all four* | | *35%* | ***39%*** | *24%* | *28%* |
+| Europe, 29 to 31 | 6.2% | 20% (14-27) | 9% (4-14) | 20% (13-29) | 16% (8-28) |
+
+- **Warnings of other countries are not used by the service.** The rule was fixed before the last two periods were tested: Canada
+  is added only if it helps there over all periods and does no harm in the USA. It does not beat the simple rule.
+- **A first look was misleading.** With one period and one choice of stations, the model seemed to be right for 81% of its alerts in Canada.
+- **Europe:** under a warning of wind, the average station had gusts of only 26 km/h. Warnings often cover large regions, and a
+  station at an airport measures little of it. Learning from one day of European warnings did not help either (11%).
+- MeteoAlarm had warnings of the last five days, but not those that were cancelled or replaced. So some are missing.
+
+### More about these tests
+
 - The hour of the day is no input. In a first version with one day of data, it was the main reason for alerts: the model
   had remembered when it had been foggy. That was changed before this test was run.
-- **The test was run twice.** The first time, most warnings of thunderstorms and tornadoes were missing, because they are
-  shorter than the two hours between two looks at the archive. With them the learned model reaches 61% and 65% instead of
-  64% and 70%. Nothing else was changed for the second run except how a visibility of 10 km or more is written.
+- **The December test in the USA was run three times.** The first time, most warnings of thunderstorms and tornadoes were missing, because
+  they are shorter than the two hours between two looks at the archive. The third time, five choices of stations were averaged
+  instead of one, which had given 61% and 65%.
 - **Drift.** With the usual limits, "the weather has changed" was on for 75 to 100% of the time from the second day on. New
   limits were chosen on 27 to 29 December, and tested on 30 December with readings from the whole world: no false alarm.
   Five faults put into that day were noticed after 15 to 55 minutes: temperatures in Fahrenheit, wind in m/s, visibility
-  in miles, half of the stations stuck at 0 °C, and fog everywhere. Seasons were not tested.
+  in miles, half of the stations stuck at 0 °C, and fog everywhere. Drift over seasons was not tested.
 - Advisories were added before the test too, because warnings alone covered only 0.1% of the readings of one day.
 
 ## Live edits of Wikipedia

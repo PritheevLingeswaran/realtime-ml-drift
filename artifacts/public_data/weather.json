@@ -1,93 +1,286 @@
 {
+  "splits": 5,
   "learned_from": {
-    "readings": 195668,
-    "during_a_warning": 12692,
+    "readings": {
+      "mean": 196568.8,
+      "lowest": 192817,
+      "highest": 202224
+    },
+    "during_a_warning": {
+      "mean": 12908.2,
+      "lowest": 12219,
+      "highest": 13484
+    },
     "from": "2026-12-23 00:00",
     "until": "2026-12-27 23:59"
   },
   "same_stations": {
-    "readings": 116154,
-    "during_a_warning": 7190,
+    "readings": {
+      "mean": 116342.0,
+      "lowest": 115186,
+      "highest": 118651
+    },
+    "during_a_warning": {
+      "mean": 7816.8,
+      "lowest": 7190,
+      "highest": 8318
+    },
     "strongest_gusts_first": {
-      "average_precision": 0.12110036026493413,
+      "average_precision": {
+        "mean": 0.1482895342196728,
+        "lowest": 0.12110036026493413,
+        "highest": 0.1690640735841601
+      },
       "flagging 1%": {
-        "alerts": 1161,
-        "precision": 0.32127476313522824,
-        "recall": 0.05187760778859527
+        "alerts": {
+          "mean": 1162.8,
+          "lowest": 1151,
+          "highest": 1186
+        },
+        "precision": {
+          "mean": 0.3901299447172625,
+          "lowest": 0.3207222699914015,
+          "highest": 0.45446880269814505
+        },
+        "recall": {
+          "mean": 0.057886197732874865,
+          "lowest": 0.04772262026612078,
+          "highest": 0.06554599947875944
+        }
       },
       "flagging 5%": {
-        "alerts": 5807,
-        "precision": 0.2362665748234889,
-        "recall": 0.19082058414464534
+        "alerts": {
+          "mean": 5816.6,
+          "lowest": 5759,
+          "highest": 5932
+        },
+        "precision": {
+          "mean": 0.272872992633988,
+          "lowest": 0.2362665748234889,
+          "highest": 0.31018206338503035
+        },
+        "recall": {
+          "mean": 0.20279568919466354,
+          "lowest": 0.19082058414464534,
+          "highest": 0.22120702091849
+        }
       }
     },
     "anomaly_model": {
-      "average_precision": 0.21994454111293985,
+      "average_precision": {
+        "mean": 0.2256968116057013,
+        "lowest": 0.2160005242238774,
+        "highest": 0.25070544343209494
+      },
       "flagging 1%": {
-        "alerts": 1161,
-        "precision": 0.26012058570198104,
-        "recall": 0.04200278164116829
+        "alerts": {
+          "mean": 1162.8,
+          "lowest": 1151,
+          "highest": 1186
+        },
+        "precision": {
+          "mean": 0.3094861639520878,
+          "lowest": 0.26012058570198104,
+          "highest": 0.3844856661045531
+        },
+        "recall": {
+          "mean": 0.0459176612373105,
+          "lowest": 0.03991811668372569,
+          "highest": 0.05482087040153883
+        }
       },
       "flagging 5%": {
-        "alerts": 5807,
-        "precision": 0.2131909764077837,
-        "recall": 0.1721835883171071
+        "alerts": {
+          "mean": 5816.6,
+          "lowest": 5759,
+          "highest": 5932
+        },
+        "precision": {
+          "mean": 0.24049374036588977,
+          "lowest": 0.2131909764077837,
+          "highest": 0.27427511800404586
+        },
+        "recall": {
+          "mean": 0.1788522791305435,
+          "lowest": 0.1648528320554044,
+          "highest": 0.19559990382303438
+        }
       }
     },
     "learned_model": {
-      "average_precision": 0.3041023956190434,
+      "average_precision": {
+        "mean": 0.3171197791332084,
+        "lowest": 0.3041023956190434,
+        "highest": 0.3291402426953406
+      },
       "flagging 1%": {
-        "alerts": 1161,
-        "precision": 0.611541774332472,
-        "recall": 0.09874826147426982
+        "alerts": {
+          "mean": 1162.8,
+          "lowest": 1151,
+          "highest": 1186
+        },
+        "precision": {
+          "mean": 0.6023695227462941,
+          "lowest": 0.4892519346517627,
+          "highest": 0.6707211120764552
+        },
+        "recall": {
+          "mean": 0.08980051592627611,
+          "lowest": 0.07279938587512794,
+          "highest": 0.10059942663539223
+        }
       },
       "flagging 5%": {
-        "alerts": 5807,
-        "precision": 0.33717926640261753,
-        "recall": 0.27232267037552155
+        "alerts": {
+          "mean": 5816.6,
+          "lowest": 5759,
+          "highest": 5932
+        },
+        "precision": {
+          "mean": 0.36002230877890956,
+          "lowest": 0.33717926640261753,
+          "highest": 0.3848617666891436
+        },
+        "recall": {
+          "mean": 0.26792728907857416,
+          "lowest": 0.2551472504560855,
+          "highest": 0.2744650156287569
+        }
       }
     }
   },
   "other_stations": {
-    "readings": 58182,
-    "during_a_warning": 4027,
+    "readings": {
+      "mean": 59018.8,
+      "lowest": 58182,
+      "highest": 59808
+    },
+    "during_a_warning": {
+      "mean": 4115.8,
+      "lowest": 3819,
+      "highest": 4733
+    },
     "strongest_gusts_first": {
-      "average_precision": 0.1776173712265419,
+      "average_precision": {
+        "mean": 0.14690915173337876,
+        "lowest": 0.10674806435350703,
+        "highest": 0.18349321921670117
+      },
       "flagging 1%": {
-        "alerts": 581,
-        "precision": 0.4939759036144578,
-        "recall": 0.07126893469083685
+        "alerts": {
+          "mean": 589.8,
+          "lowest": 581,
+          "highest": 598
+        },
+        "precision": {
+          "mean": 0.34084265183740603,
+          "lowest": 0.24664429530201343,
+          "highest": 0.4939759036144578
+        },
+        "recall": {
+          "mean": 0.048633047796213455,
+          "lowest": 0.0384917517674784,
+          "highest": 0.07126893469083685
+        }
       },
       "flagging 5%": {
-        "alerts": 2909,
-        "precision": 0.30147817119284975,
-        "recall": 0.21777998510057114
+        "alerts": {
+          "mean": 2950.4,
+          "lowest": 2909,
+          "highest": 2990
+        },
+        "precision": {
+          "mean": 0.2700862342278914,
+          "lowest": 0.19550637156270959,
+          "highest": 0.34180602006688965
+        },
+        "recall": {
+          "mean": 0.1925043472071279,
+          "lowest": 0.15265776381251636,
+          "highest": 0.21777998510057114
+        }
       }
     },
     "anomaly_model": {
-      "average_precision": 0.25702456029179205,
+      "average_precision": {
+        "mean": 0.2267988751919794,
+        "lowest": 0.19955583105659863,
+        "highest": 0.2659393163321794
+      },
       "flagging 1%": {
-        "alerts": 581,
-        "precision": 0.4027538726333907,
-        "recall": 0.05810777253538614
+        "alerts": {
+          "mean": 589.8,
+          "lowest": 581,
+          "highest": 598
+        },
+        "precision": {
+          "mean": 0.25275738622306027,
+          "lowest": 0.08783783783783784,
+          "highest": 0.4027538726333907
+        },
+        "recall": {
+          "mean": 0.0354753185319571,
+          "lowest": 0.013471502590673576,
+          "highest": 0.05810777253538614
+        }
       },
       "flagging 5%": {
-        "alerts": 2909,
-        "precision": 0.24578893090409076,
-        "recall": 0.17755152719145767
+        "alerts": {
+          "mean": 2950.4,
+          "lowest": 2909,
+          "highest": 2990
+        },
+        "precision": {
+          "mean": 0.22904893425005385,
+          "lowest": 0.1841046277665996,
+          "highest": 0.2826086956521739
+        },
+        "recall": {
+          "mean": 0.16323828334567395,
+          "lowest": 0.14375490966221524,
+          "highest": 0.17853369955630677
+        }
       }
     },
     "learned_model": {
-      "average_precision": 0.31349286078566957,
+      "average_precision": {
+        "mean": 0.3290032141651709,
+        "lowest": 0.26780979504024216,
+        "highest": 0.39601819977384917
+      },
       "flagging 1%": {
-        "alerts": 581,
-        "precision": 0.6523235800344234,
-        "recall": 0.09411472560218526
+        "alerts": {
+          "mean": 589.8,
+          "lowest": 581,
+          "highest": 598
+        },
+        "precision": {
+          "mean": 0.6205943818830858,
+          "lowest": 0.5218120805369127,
+          "highest": 0.7391304347826086
+        },
+        "recall": {
+          "mean": 0.0886670305547404,
+          "lowest": 0.08143493061010736,
+          "highest": 0.09411472560218526
+        }
       },
       "flagging 5%": {
-        "alerts": 2909,
-        "precision": 0.3705740804400138,
-        "recall": 0.2676930717655823
+        "alerts": {
+          "mean": 2950.4,
+          "lowest": 2909,
+          "highest": 2990
+        },
+        "precision": {
+          "mean": 0.3900600511874206,
+          "lowest": 0.33378378378378376,
+          "highest": 0.4652173913043478
+        },
+        "recall": {
+          "mean": 0.27949652752131093,
+          "lowest": 0.2559585492227979,
+          "highest": 0.31133804660905995
+        }
       }
     }
   }

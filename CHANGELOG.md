@@ -45,6 +45,8 @@
 - The website does not need a punctual timer any more, because GitHub skips most scheduled runs. Each run now looks after
   both models, and stops after a few seconds if they are still new. `scripts/evaluate_page_models.py` measures what an old model costs.
 - An open page no longer downloads hours of readings again every ten minutes while it waits for a new model.
+- Test the weather model in July, in four periods of December, and with the official warnings of Canada and Europe. The first result
+  came from a stormy week and was too good for other weeks. The README shows all periods now.
 - Shorten the README. Questions, bugs and speed are in `docs/questions.md`.
 - Values between -0.5 and 0 no longer read "-0".
 
