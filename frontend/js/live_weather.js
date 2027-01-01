@@ -14,6 +14,11 @@ const WARNINGS = 'https://api.weather.gov/alerts/active?status=actual&message_ty
 const ARCHIVE_EVERY_S = 600;
 const WARNINGS_EVERY_S = 300;
 const MAX_AHEAD_S = 300;
+// GitHub decides when a new model is made, and that can take days. The page loads at most this many hours of readings.
+// If there is a gap before them, the averages from before count only like a few readings. In the test of
+// docs/evaluation_public_data.md, a model of two days is almost as good that way as a new one.
+const LOAD_AT_MOST_S = 12 * 3600;
+const OLD_COUNTS_AS = 6;
 
 /* ---------- Readings ---------- */
 
@@ -81,15 +86,21 @@ export function toFields(r) {
 /* ---------- Scoring one reading after another ---------- */
 
 export class WeatherEngine extends Scorer {
-  constructor(packed) {
+  constructor(packed, now = packed.until) {
     super(packed);
     this.numbers = packed.numbers;
     this.stations = Object.fromEntries(Object.entries(packed.stations).map(([code, [name, zones, last, n, mean, spread]]) => [code, { name, zones, last, n, mean: [...mean], spread: [...spread] }]));
     this.tracked = Object.keys(this.stations).length;
+    if (now - packed.until <= LOAD_AT_MOST_S) return;
+    for (const station of Object.values(this.stations)) {
+      const less = Math.min(1, OLD_COUNTS_AS / station.n);
+      station.n *= less;
+      station.spread = station.spread.map((s) => s * less);
+    }
   }
 
-  // The features come from the readings before this one, and only then it is added to the averages. The readings
-  // that are older than a day are not taken out: the page starts from some hours ago at most, most of the time.
+  // The features come from the readings before this one, and only then it is added to the averages. Readings
+  // that are older than a day are not taken out.
   score(reading, now) {
     const station = this.stations[reading.station];
     if (!station || !(station.last < reading.ts && reading.ts <= now + MAX_AHEAD_S)) return null;
@@ -130,25 +141,27 @@ async function archived(since, stations) {
 
 export class LiveWeather extends LivePage {
   static file = 'live-data/weather.json';
-  static tooOld = 12 * 3600;
+  static tooOld = 72 * 3600;
   static renewAfter = 4500; // A new model is made every hour at best.
 
-  constructor(packed) {
+  constructor(packed, now) {
     super(packed);
-    this.engine = new WeatherEngine(packed);
-    this.found = [...packed.alerts].reverse();
+    this.from = Math.max(packed.until, now - LOAD_AT_MOST_S);
+    this.engine = new WeatherEngine(packed, now);
+    // Those from before a gap would look as if nothing had happened since.
+    this.found = this.from > packed.until ? [] : [...packed.alerts].reverse();
     this.samples = packed.samples.map((s) => this.sample(s));
     this.warned = [];
     this.archivedAt = this.warningsAt = 0;
-    this.about = `This is live. Your browser fetches new readings from weather stations all over the world about once a minute and scores them itself. The model learned at ${this.madeAt} from official warnings in the USA. For your safety, follow official warnings and not this page.`;
+    this.about = `This is live. Your browser fetches new readings from weather stations all over the world about once a minute and scores them itself. The model learned ${this.madeAt} from official warnings in the USA. For your safety, follow official warnings and not this page.`;
   }
 
-  // Everything between the making of the model and now.
+  // Everything between the making of the model and now, or the last hours of it.
   async catchUp(now) {
-    const readings = await archived(this.packed.until - 1800, this.engine.stations);
+    const readings = await archived(this.from - 1800, this.engine.stations);
     this.archivedAt = now;
     await Promise.allSettled([newest().then((more) => readings.push(...more)), this.#readWarnings(now)]);
-    this.replay(readings.sort((a, b) => a.ts - b.ts), this.packed.until, now);
+    this.replay(readings.sort((a, b) => a.ts - b.ts), this.from, now);
   }
 
   async fetch(now, away) {
