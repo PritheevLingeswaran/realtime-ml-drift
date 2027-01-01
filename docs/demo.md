@@ -47,7 +47,7 @@ If a source does not answer, or the model is missing or too old, the page plays 
   how much one address may ask, so the page can fall back to the recording in a large office.
 - The edits of the last day are kept in the cache of GitHub Actions, without names. The published files name no edit and no editor.
 - The threshold and the drift score are those of the last training.
-- GitHub skips many scheduled runs: with one per hour, it started two in the first ten hours. So both workflows are now
+- GitHub skips many scheduled runs: with one per hour, it started one in the first nine hours. So both workflows are now
   scheduled three times an hour, and stop after a few seconds if the model is still new (`.github/model_age.sh`). How often
   GitHub really starts them is up to GitHub. The page needs a weather model of the last 12 hours, and a Wikipedia model of the
   last 24.
