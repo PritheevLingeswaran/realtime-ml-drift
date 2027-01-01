@@ -42,6 +42,7 @@
   few hours, and the browser fetches and scores what is new about once a minute. See [the demo page](docs/demo.md#the-public-website).
 - The training for the website is scheduled three times an hour, because GitHub skips many scheduled runs. A run stops after a
   few seconds if the model is still new.
+- Shorten the README. Questions, bugs and speed are in `docs/questions.md`.
 - Values between -0.5 and 0 no longer read "-0".
 
 ### What happened to the text of Wikipedia edits
