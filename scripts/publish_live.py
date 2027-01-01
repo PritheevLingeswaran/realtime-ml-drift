@@ -2,7 +2,7 @@
 
     python scripts/publish_live.py --out live-data/weather.json      # about two minutes
 
-The public dashboard has no server. .github/workflows/live.yml runs this every hour. The page loads the file,
+The public dashboard has no server. .github/workflows/live.yml runs this, every hour at best. The page loads the file,
 fetches the readings since then by itself, and scores them with frontend/js/live_weather.js. That is why everything in
 the file is plain numbers: the trees of the learned model, and for each station its averages of the last day.
 """

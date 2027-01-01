@@ -1,10 +1,11 @@
-# Trains the Wikipedia model for the public website every three hours, see docs/demo.md.
+# Trains the Wikipedia model for the public website, every three hours at best. See docs/demo.md.
 name: Live Wikipedia
 
 on:
   schedule:
-    # Each run reads the streams since the last one, about 320 MB per hour of edits.
-    - cron: "41 */3 * * *"
+    # GitHub skips many of these. The check below makes sure that there is at most one new model every three hours.
+    # A new model reads the streams since the last one, about 320 MB per hour of edits.
+    - cron: "15,35,55 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -19,9 +20,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  check:
     # Not in copies of this repository, which would each read the streams.
     if: github.repository == 'PritheevLingeswaran/realtime-ml-drift'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      old: ${{ steps.age.outputs.old || 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      # Started by hand or by a change of the code, it always makes a new model.
+      - id: age
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/model_age.sh live-data-wikipedia 170
+
+  publish:
+    needs: check
+    if: needs.check.outputs.old == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

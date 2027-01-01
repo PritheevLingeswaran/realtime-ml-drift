@@ -1,10 +1,10 @@
-# Trains the model for the public website every hour, see docs/demo.md.
+# Trains the weather model for the public website, every hour at best. See docs/demo.md.
 name: Live weather
 
 on:
   schedule:
-    # Not at the full hour, when most scheduled runs start.
-    - cron: "23 * * * *"
+    # GitHub skips many of these. The check below makes sure that there is at most one new model every hour.
+    - cron: "5,25,45 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -15,12 +15,34 @@ permissions:
 
 concurrency:
   group: live-weather
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  publish:
-    # Not in copies of this repository, which would each ask the weather archive every hour.
+  check:
+    # Not in copies of this repository, which would each ask the weather archive.
     if: github.repository == 'PritheevLingeswaran/realtime-ml-drift'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      old: ${{ steps.age.outputs.old || 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      # Started by hand or by a change of the code, it always makes a new model.
+      - id: age
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/model_age.sh live-data 50
+
+  publish:
+    needs: check
+    if: needs.check.outputs.old == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
