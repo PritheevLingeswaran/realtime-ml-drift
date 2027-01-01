@@ -131,8 +131,8 @@ Does the service recognise dangerous weather? The answers are the official warni
 Weather Service of the USA for wind, snow, ice, fog, heat, cold and storms. Model settings are those chosen for payments.
 
 **In short:** learning from warnings is better than a simple rule in most periods in the USA, in summer and in winter. How many
-alerts are right depends above all on how much dangerous weather there is: from 4% to 62% in these tests. In Canada and Europe, the model is not
-better than the simple rule.
+alerts are right depends above all on how much dangerous weather there is: from 4% to 65% in these tests. In Canada, in Europe and during
+a hurricane, the model is not better than the simple rule.
 
 Weather comes in regions, so a single random choice of stations can be lucky or unlucky. All numbers here are averages of
 five choices, with the lowest and the highest in brackets. They are the share of right alerts when flagging the 1% of which each is
@@ -149,10 +149,17 @@ The models learned from five days at 800 stations and were tested on the next th
 | 16 to 18 July 2026, same stations | 4.0% | 10% (8-11) | 7% (6-8) | **29%** (16-36) |
 | 16 to 18 July 2026, 400 other stations | 3.6% | 9% (6-12) | 7% (5-10) | **23%** (17-31) |
 | July, with the model that learned in December | 3.6% | 9% (6-12) | | 10% (6-17) |
+| 26 to 28 September 2024, Hurricane Helene, same stations | 8.2% | 72% (68-78) | **73%** (66-81) | 65% (52-72) |
+| 26 to 28 September 2024, Hurricane Helene, 400 other stations | 8.8% | 66% (56-74) | **70%** (63-76) | 53% (36-72) |
+| Hurricane Helene, with the model that learned in December | 8.8% | 66% (56-74) | | **71%** (58-85) |
 
-- **Training again matters.** In July, a model from December is no better than the simple rule.
+- **What the model has seen matters.** In July, a model from December is no better than the simple rule.
+- **In the hurricane, the learned model was not the best.** More alerts of the anomaly model, and of flagging the strongest gusts, were right.
+  The five days before had few warnings (1.7% of the readings), so there was little to learn from. That is a likely reason, not a proven
+  one: the model of a stormier week in December did much better.
+- **April and October are missing.** The archive limits how much one address may ask, so those downloads were given up.
 - **What it learned is not tied to a place.** In December it does as well at stations it has never seen.
-- **Most readings under a warning are not flagged:** it finds 7 to 9% of them. Warnings cover large areas and start hours early,
+- **Most readings under a warning are not flagged:** it finds 6 to 9% of them. Warnings cover large areas and start hours early,
   so many of those readings are harmless. That limits every method here.
 
 ### In Canada and Europe
