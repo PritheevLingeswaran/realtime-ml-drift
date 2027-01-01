@@ -40,8 +40,9 @@
 ### Live public website
 - https://realtime-ml-drift.vercel.app shows the weather and Wikipedia live, without a server. GitHub trains the models every
   few hours, and the browser fetches and scores what is new about once a minute. See [the demo page](docs/demo.md#the-public-website).
-- The training for the website is scheduled three times an hour, because GitHub skips many scheduled runs. A run stops after a
-  few seconds if the model is still new.
+- The website stays live with models of up to three days, because GitHub skips most scheduled runs. Each run now looks after
+  both models, and stops after a few seconds if they are still new. `scripts/evaluate_page_models.py` measures what an old model costs.
+- An open page no longer downloads hours of readings again every ten minutes while it waits for a new model.
 - Shorten the README. Questions, bugs and speed are in `docs/questions.md`.
 - Values between -0.5 and 0 no longer read "-0".
 
