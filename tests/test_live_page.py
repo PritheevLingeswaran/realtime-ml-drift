@@ -154,6 +154,20 @@ def test_the_page_gives_the_same_alerts_and_reasons(compared: dict[str, Any]) ->
 
 
 @needs_node
+def test_averages_from_before_a_gap_count_less(compared: dict[str, Any], tmp_path: Path) -> None:
+    packed = compared["packed"]
+    given = {"packed": packed, "archive": "station,valid\n", "newest": "raw_text,\n", "now": time.time()}
+    for hours, counts_as in ((11, None), (30, 6)):
+        stations = _page(tmp_path, "weather", {**given, "opened": packed["until"] + hours * 3600})["stations"]
+        for code, (_, _, _, n, mean, spread) in packed["stations"].items():
+            less = 1 if counts_as is None else min(1, counts_as / n)
+            assert stations[code]["n"] == pytest.approx(n * less)
+            assert stations[code]["mean"] == mean
+            # The spread is a sum, so the standard deviation stays the same.
+            assert stations[code]["spread"] == pytest.approx([s * less for s in spread])
+
+
+@needs_node
 def test_the_file_has_everything_the_page_shows(compared: dict[str, Any]) -> None:
     packed = compared["packed"]
     assert packed["state"]["model_kind"] == "fraud"
