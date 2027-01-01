@@ -13,7 +13,7 @@ why, and learns from what turns out to be true.
 
 ![The dashboard watching weather stations, then Wikipedia](docs/images/dashboard.gif)
 
-*Recorded with real data, sped up.*
+*Live weather and live edits of 1 January 2027, sped up.*
 
 ## What It Does
 

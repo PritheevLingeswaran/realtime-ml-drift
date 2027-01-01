@@ -1,5 +1,5 @@
-// Live edits of English Wikipedia without a server. The page reads the list of recent changes, which is small, and
-// makes the same fields as `for_page` in scripts/publish_live_wikipedia.py makes from the large streams.
+// Live edits of English Wikipedia without a server. The page reads the list of recent changes, which is small, or
+// else listens to the streams. From both it makes the same fields as `for_page` in scripts/publish_live_wikipedia.py makes from the large streams.
 
 import { load, LivePage } from './page.js';
 import { near, Scorer } from './score.js';
@@ -12,6 +12,12 @@ const SCORE_S = 900;
 const CONFIRM_EVERY_S = 120;
 const CONFIRM_FOR_S = 6 * 3600;
 const UNDONE = 'mw-reverted';
+// Wikipedia limits how much one address may ask, and a whole office can have the same one. Then the page listens to
+// the official streams instead. They have the edits of all Wikipedias, 1 to 3 MB per minute, so they are not the first choice.
+const STREAMS = 'https://stream.wikimedia.org/v2/stream/mediawiki.page_change.v1,mediawiki.revision_tags_change.v1';
+const STREAM_BACK_S = 360;
+const TAGS_WITHIN_S = 20; // The tags of an edit arrive a bit later.
+const SILENT_S = 60;
 
 /* ---------- Edits ---------- */
 
@@ -43,6 +49,68 @@ export function toFields(change, account, packed) {
     warning: packed.warnings.find(([tag]) => change.tags.includes(tag))?.[1] ?? 'none',
     page: String(change.pageid),
   };
+}
+
+// An edit in the stream as the list would describe it, and its account. Null for everything that the list leaves out.
+export function fromStream(event) {
+  const { page, performer = {}, revision, prior_state: before } = event;
+  const size = before?.revision?.rev_size;
+  if (event.wiki_id !== 'enwiki' || page.namespace_id !== 0 || event.page_change_kind !== 'edit' || performer.is_bot || performer.is_system) return null;
+  if (size === undefined || revision.rev_size === undefined) return null;
+  return {
+    change: {
+      revid: revision.rev_id, pageid: page.page_id, oldlen: size, newlen: revision.rev_size, timestamp: revision.rev_dt, tags: [],
+      user: performer.user_text, userid: performer.is_temp ? 0 : performer.user_id, comment: revision.comment, minor: revision.is_minor_edit,
+    },
+    account: { editcount: performer.edit_count, registration: performer.registration_dt },
+  };
+}
+
+class EditStream {
+  constructor(since) {
+    this.edits = [];
+    this.tags = new Map();
+    this.heardAt = Date.now() / 1000;
+    this.reached = 0;
+    // The browser connects again by itself, and goes on where it was.
+    this.events = new EventSource(`${STREAMS}?since=${new Date(since * 1000).toISOString()}`);
+    this.events.onmessage = ({ data }) => this.#hear(JSON.parse(data));
+  }
+
+  #hear(event) {
+    this.heardAt = Date.now() / 1000;
+    this.reached = Date.parse(event.meta.dt) / 1000;
+    if (event.wiki_id !== 'enwiki') return;
+    if (event.meta.stream.includes('tags')) {
+      const id = event.revision.rev_id;
+      this.tags.set(id, new Set([...this.tags.get(id) ?? [], ...event.tags.map((t) => t.tag_name)]));
+      if (this.tags.size > 20000) this.tags.delete(this.tags.keys().next().value);
+      return;
+    }
+    const edit = fromStream(event);
+    if (edit) this.edits.push(edit);
+  }
+
+  // Waits until everything up to now has arrived.
+  async ready() {
+    for (let i = 0; i < 60; i += 1) {
+      const now = Date.now() / 1000;
+      if (now - this.heardAt > SILENT_S) break;
+      if (now - this.reached < 15) return;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw new Error('the stream is silent');
+  }
+
+  take(now) {
+    const old = this.edits.filter(({ change }) => Date.parse(change.timestamp) / 1000 < now - TAGS_WITHIN_S);
+    this.edits = this.edits.filter((e) => !old.includes(e));
+    for (const { change } of old) change.tags = [...this.tags.get(change.revid) ?? []];
+    return old;
+  }
+
+  wasUndone = (id) => this.tags.get(Number(id))?.has(UNDONE) ?? false;
+  close = () => this.events.close();
 }
 
 /* ---------- Scoring one edit after another ---------- */
@@ -128,18 +196,19 @@ async function changesSince(since) {
 
 export class LiveWikipedia extends LivePage {
   static file = 'live-data-wikipedia/wikipedia.json';
-  static tooOld = 72 * 3600;
+  static from = 'Wikipedia';
   static renewAfter = 4 * 3600; // A new model is made every three hours at best.
 
   constructor(packed) {
     super(packed);
     this.engine = new WikipediaEngine(packed);
     this.accounts = new Map();
-    this.confirmedAt = 0;
+    this.confirmedAt = this.askAgainAt = this.lastSeen = 0;
+    this.stream = null;
     this.about = `This is live. Your browser reads the recent changes of English Wikipedia about once a minute and scores them itself. The model learned ${this.madeAt} from edits which other editors undid. A flagged edit needs a look. That does not mean that it is wrong.`;
   }
 
-  async #edits(changes, now, scoreSince) {
+  async #edits(changes, scoreSince) {
     const scored = (c) => Date.parse(c.timestamp) / 1000 >= scoreSince;
     const names = [...new Set(changes.filter((c) => scored(c) && !isTemporary(c)).map((c) => c.user))].filter((n) => !this.accounts.has(n));
     for (const some of split(names, 50)) {
@@ -153,8 +222,34 @@ export class LiveWikipedia extends LivePage {
     return edits.sort((a, b) => a.ts - b.ts || a.event_id - b.event_id);
   }
 
+  async #newest(now, since, scoreSince) {
+    if (!this.stream && now >= this.askAgainAt) {
+      try {
+        return await this.#edits(await changesSince(since), scoreSince);
+      } catch (error) {
+        this.askAgainAt = now + Math.max(600, error.wait ?? 0);
+      }
+    }
+    this.stream ??= new EditStream(Math.max(now - STREAM_BACK_S, this.lastSeen - 60));
+    try {
+      await this.stream.ready();
+    } catch (error) {
+      this.pause();
+      this.askAgainAt = Math.min(this.askAgainAt, now + 120);
+      throw error;
+    }
+    const heard = this.stream.take(now);
+    for (const { change, account } of heard) this.accounts.set(change.user, account);
+    return this.#edits(heard.map(({ change }) => change), 0);
+  }
+
+  pause() {
+    this.stream?.close();
+    this.stream = null;
+  }
+
   async catchUp(now) {
-    const edits = await this.#edits(await changesSince(now - READ_S), now, now - SCORE_S);
+    const edits = await this.#newest(now, now - READ_S, now - SCORE_S);
     this.replay(edits, now - SCORE_S, now);
     this.lastSeen = edits.at(-1)?.ts ?? now;
     await this.#undone(now).catch(() => {});
@@ -162,14 +257,13 @@ export class LiveWikipedia extends LivePage {
 
   async fetch(now) {
     // A bit more than what is new, because some edits show up late.
-    const changes = await changesSince(Math.max(now - READ_S, this.lastSeen - 60));
-    const waiting = new Set(this.waiting.map((e) => e.event_id));
-    const fresh = changes.filter((c) => !this.engine.done.has(String(c.revid)) && !waiting.has(String(c.revid)));
-    const edits = await this.#edits(fresh, now, 0);
-    this.queue([...this.waiting, ...edits]);
-    this.lastSeen = Math.max(this.lastSeen, ...edits.map((e) => e.ts));
+    const edits = await this.#newest(now, Math.max(now - READ_S, this.lastSeen - 60), 0);
+    const known = new Set([...this.engine.done, ...this.waiting.map((e) => e.event_id)]);
+    const fresh = edits.filter((e) => !known.has(e.event_id));
+    this.queue([...this.waiting, ...fresh]);
+    this.lastSeen = Math.max(this.lastSeen, ...fresh.map((e) => e.ts));
     this.engine.forget(now);
-    if (now - this.confirmedAt > CONFIRM_EVERY_S) await this.#undone(now);
+    if (now - this.confirmedAt > CONFIRM_EVERY_S) await this.#undone(now).catch(() => {});
   }
 
   // Which of the flagged edits have been undone by now?
@@ -177,6 +271,10 @@ export class LiveWikipedia extends LivePage {
     this.confirmedAt = now;
     const open = this.found.filter((a) => a.confirmed === null && a.ts > now - CONFIRM_FOR_S).slice(-50);
     if (!open.length) return;
+    if (this.stream) {
+      for (const a of open) if (this.stream.wasUndone(a.event_id)) a.confirmed = true;
+      return;
+    }
     const { query } = await ask({ prop: 'revisions', revids: open.map((a) => a.event_id).join('|'), rvprop: 'ids|tags' });
     const undone = new Set((query.pages ?? []).flatMap((p) => p.revisions ?? []).filter((r) => r.tags.includes(UNDONE)).map((r) => String(r.revid)));
     for (const a of open) if (undone.has(a.event_id)) a.confirmed = true;

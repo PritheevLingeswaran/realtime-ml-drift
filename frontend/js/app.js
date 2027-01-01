@@ -1,5 +1,5 @@
 import { TimeChart, timeOf } from './charts.js';
-import { connect, KeyNeeded, openRecording, RECORDINGS, Refused } from './source.js';
+import { connect, KeyNeeded, PAGES, Refused } from './source.js';
 
 const STATE_EVERY_MS = 2000;
 const ALERTS_EVERY_MS = 4000;
@@ -78,6 +78,9 @@ function inWords(reasons) {
 function status(s) {
   const shift = [...samples].reverse();
   const calm = shift.findIndex((p) => !p.drift_active);
+  if (source.trouble) {
+    return ['waiting', `Waiting for ${source.trouble}`, 'There is no answer at the moment. This page tries again every minute and then goes on by itself.'];
+  }
   if (s.stream_status === 'failed') {
     return ['changed', `The stream of ${words.events} is down`, 'The service keeps trying to connect again. Scoring through the API still works.'];
   }
@@ -114,10 +117,11 @@ function showStatus() {
   $('overview').classList.toggle('changed', mood === 'changed');
   $('overview').classList.toggle('waiting', mood === 'waiting');
   $('statusMark').setAttribute('d', mood === 'changed' ? 'M24 13v14M24 34.5v.1' : mood === 'waiting' ? 'M15 24h.1M24 24h.1M33 24h.1' : 'M15 24.5l6.5 6.5L34 18');
+  showSource(true);
   setText('headline', headline);
   setText('subline', subline);
   if (source.about) setText('about', source.about); // A live page gets a new model from time to time.
-  $('accept').hidden = !s.drift_active || source.recorded;
+  $('accept').hidden = !s.drift_active || source.alone;
 
   // Slow streams are easier to read per minute.
   let speed = rates();
@@ -175,14 +179,14 @@ function showStatus() {
 
 function showFacts(s) {
   const facts = {
-    'Stream': { stopped: source.recorded ? 'Recorded' : `Off, ${words.events} come through the API` }[s.stream_status] ?? capital(s.stream_status),
+    'Stream': { stopped: `Off, ${words.events} come through the API` }[s.stream_status] ?? capital(s.stream_status),
     [`${capital(words.entities)} being watched`]: whole.format(s.tracked_entities),
     [`Inputs per ${words.event}`]: whole.format(s.features),
-    'Threshold adjusts itself': source.live ? 'With each new model' : s.adaptation_frozen ? 'Paused by hand or overload' : s.drift_active ? 'Paused during the change' : 'Yes',
+    'Threshold adjusts itself': source.alone ? 'With each new model' : s.adaptation_frozen ? 'Paused by hand or overload' : s.drift_active ? 'Paused during the change' : 'Yes',
     'Waiting in the queue': whole.format(s.queue_depth),
     [`${capital(words.events)} lost`]: whole.format(s.dropped_events_total),
     'Sent twice, counted once': whole.format(s.duplicate_events_total),
-    [source.live ? 'Model made' : 'State saved']: s.last_snapshot_unix ? ago(s.last_snapshot_unix) : 'Not yet, or switched off',
+    [source.alone ? 'Model made' : 'State saved']: s.last_snapshot_unix ? ago(s.last_snapshot_unix) : 'Not yet, or switched off',
   };
   $('facts').replaceChildren(...Object.entries(facts).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))));
 }
@@ -290,7 +294,7 @@ function showDetail() {
       h('button', { className: 'solid', 'data-answer': 'true' }, words.confirm),
       h('button', { className: 'quiet', 'data-answer': 'false' }, words.deny),
     ]
-    : [h('p', { className: 'done' }, `${answers.has(a.event_id) ? 'Your answer' : `Reported as ${words.problem}`}: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.recorded && answers.has(a.event_id) ? ' On this page, answers are not saved.' : ''}`)];
+    : [h('p', { className: 'done' }, `${answers.has(a.event_id) ? 'Your answer' : `Reported as ${words.problem}`}: ${(answer ? words.confirm : words.deny).toLowerCase()}.${source.alone && answers.has(a.event_id) ? ' On this page, answers are not saved.' : ''}`)];
   $('detail').replaceChildren(
     h('h3', {}, `Why ${a.entity_id.split('|')[0]} was flagged`),
     h('div', { className: 'meta' }, severityMark(a), ...shown.map(([k, v]) => h('mark', {}, `${capital(useCase.categories[k].label)}: ${v}`)), ...facts.map((f) => h('span', {}, f)),
@@ -349,7 +353,7 @@ function meter(value, of, label) {
 
 const big = (value, rest) => h('strong', {}, value, ' ', h('small', {}, rest));
 const act = (action, text, className = 'quiet', disabled = false) =>
-  h('button', { className, 'data-action': action, disabled: disabled || source.recorded }, text);
+  h('button', { className, 'data-action': action, disabled: disabled || source.alone }, text);
 
 function steps(model, quality) {
   const reported = quality.models.reduce((n, m) => n + m.known_frauds, 0);
@@ -505,9 +509,8 @@ async function changeModel(button) {
 /* ---------- Start ---------- */
 
 function showSource(ok) {
-  const live = !source.recorded || source.live;
-  $('source').className = `source ${!ok ? 'down' : live ? 'live' : ''}`;
-  $('source').querySelector('span').textContent = !ok ? 'No connection' : live ? 'Live' : 'Recording';
+  $('source').className = `source ${!ok ? 'down' : source.trouble ? '' : 'live'}`;
+  $('source').querySelector('span').textContent = !ok ? 'No connection' : source.trouble ? 'Reconnecting' : 'Live';
 }
 
 // Everything on the page that depends on what is watched.
@@ -539,13 +542,13 @@ function showUseCase() {
 function useSource(next) {
   source?.close?.();
   source = next;
-  if (source.recorded) {
+  if (source.alone) {
     $('notice').hidden = false;
     setText('about', source.about);
-    for (const b of $('useCases').children) b.setAttribute('aria-pressed', String(b.dataset.recording === source.described.name));
+    for (const b of $('useCases').children) b.setAttribute('aria-pressed', String(b.dataset.page === source.described.name));
   }
-  $('try').hidden = source.recorded;
-  setText('learningNote', source.recorded ? 'The buttons work when you run the service yourself.' : '');
+  $('try').hidden = source.alone;
+  setText('learningNote', source.alone ? 'The buttons work when you run the service yourself.' : '');
   [samples, alerts, waitingAlerts, selected, words, connected] = [[], [], null, null, null, false];
   $('fresh').hidden = true;
   $('list').scrollTop = 0;
@@ -555,14 +558,14 @@ async function refreshState() {
   if (!words) {
     const current = source;
     const described = await current.useCase();
-    if (current !== source) return; // Another recording was chosen in the meantime.
+    if (current !== source) return; // Another page was chosen in the meantime.
     [useCase, words] = [described, described.words];
     showUseCase();
     showDetail();
   }
   const current = source;
   const state = await current.state();
-  const history = current.recorded || !connected || !samples.length ? await current.history() : null;
+  const history = current.alone || !connected || !samples.length ? await current.history() : null;
   if (current !== source) return;
   service = state;
   if (history) {
@@ -616,12 +619,12 @@ async function repeat(work, every) {
 
 function listen() {
   $('useCases').addEventListener('click', async (e) => {
-    const name = e.target.closest('button')?.dataset.recording;
+    const name = e.target.closest('button')?.dataset.page;
     if (!name || name === source.described.name) return;
     try {
-      useSource(await openRecording(name));
+      useSource(await PAGES[name].open());
     } catch {
-      toast('This recording could not be loaded.');
+      toast('This could not be loaded. Please try again.');
       return;
     }
     await refreshState();
@@ -689,8 +692,8 @@ async function start() {
   while (!source) {
     try {
       const found = await connect();
-      if (found.recorded) {
-        $('useCases').replaceChildren(...RECORDINGS.map((name) => h('button', { 'data-recording': name }, capital(name))));
+      if (found.alone) {
+        $('useCases').replaceChildren(...Object.keys(PAGES).map((name) => h('button', { 'data-page': name }, capital(name))));
       }
       useSource(found);
     } catch {

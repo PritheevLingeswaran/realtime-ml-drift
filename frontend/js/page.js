@@ -5,6 +5,8 @@ const PACKED = 'https://raw.githubusercontent.com/PritheevLingeswaran/realtime-m
 const FETCH_EVERY_S = 60;
 const SPREAD_S = 45; // New events are shown evenly over this time, not all at once.
 const RENEW_EVERY_S = 1800;
+const OPEN_AFTER_S = 10;
+const PAUSE_AFTER_S = 60; // In the background, nobody needs new events.
 export const SAMPLE_S = 10;
 
 export async function load(url, seconds = 25) {
@@ -13,11 +15,13 @@ export async function load(url, seconds = 25) {
   return response;
 }
 
-// Subclasses have: static file (branch and name), static tooOld and static renewAfter (seconds), engine, about,
-// async catchUp(now), async fetch(now) and async confirm(now).
+// Everything here goes on by itself. An old model is better than none, so its age does not matter. If a source does
+// not answer, `trouble` has its name, and the page tries again every minute.
+
+// Subclasses have: static file (branch and name), static renewAfter (seconds), static from (the name of the source),
+// engine, about, async catchUp(now), async fetch(now, away), confirm() and pause(). catchUp is called until it worked.
 export class LivePage {
-  recorded = true; // There is no service behind it: nothing can be saved, trained or switched.
-  live = true;
+  alone = true; // There is no service behind it: nothing can be saved, trained or switched.
   adminKey = 'not needed';
 
   constructor(packed) {
@@ -29,29 +33,34 @@ export class LivePage {
     this.perSecond = 1;
     this.times = [];
     this.fetchedAt = this.renewedAt = 0;
+    this.trouble = null;
+    this.caughtUp = false;
   }
 
   static async newestModel() {
-    return (await load(PACKED + this.file)).json();
-  }
-
-  static async prepared(packed) {
-    const now = Date.now() / 1000;
-    if (now - packed.until > this.tooOld) throw new Error('the model is too old');
-    const page = new this(packed, now);
-    page.fetchedAt = now;
-    await page.catchUp(now);
-    return page;
+    try {
+      return await (await load(PACKED + this.file, 15)).json();
+    } catch {
+      // This one is as old as the last change of the website, but always there.
+      return (await load(`models/${this.file.split('/')[1]}`)).json();
+    }
   }
 
   static async open() {
-    const page = await this.prepared(await this.newestModel());
+    const packed = await this.newestModel();
+    const page = new this(packed, Date.now() / 1000);
+    page.busy = true;
+    const ready = page.#next(Date.now() / 1000).finally(() => { page.busy = false; });
+    // A slow source must not keep the page from opening.
+    await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, OPEN_AFTER_S * 1000))]);
+    if (!page.caughtUp) page.trouble = this.from;
     page.timer = setInterval(() => page.#tick(), 1000);
     return page;
   }
 
   close() {
     clearInterval(this.timer);
+    this.pause?.();
   }
 
   get madeAt() {
@@ -103,16 +112,25 @@ export class LivePage {
   #tick() {
     const now = Date.now() / 1000;
     for (let i = 0; i < this.perSecond && this.waiting.length; i += 1) this.take(this.waiting.shift(), now);
+    if (!document.hidden) this.seenAt = now;
+    else if (now - (this.seenAt ?? now) > PAUSE_AFTER_S) this.pause?.();
     if (document.hidden || this.busy || now - this.fetchedAt < FETCH_EVERY_S) return;
     this.busy = true;
     const old = now - this.packed.made_at > this.constructor.renewAfter && now - this.renewedAt > RENEW_EVERY_S;
-    (old ? this.#renew(now) : this.#next(now)).catch(() => {}).finally(() => { this.busy = false; });
+    (old && this.caughtUp ? this.#renew(now).catch(() => {}) : this.#next(now)).finally(() => { this.busy = false; });
   }
 
   async #next(now) {
     const away = now - this.fetchedAt;
     this.fetchedAt = now;
-    await this.fetch(now, away);
+    try {
+      if (this.caughtUp) await this.fetch(now, away);
+      else await this.catchUp(now);
+      this.caughtUp = true;
+      this.trouble = null;
+    } catch {
+      this.trouble = this.constructor.from;
+    }
   }
 
   // A page that stays open looks for a new model from time to time.
@@ -120,7 +138,15 @@ export class LivePage {
     this.renewedAt = now;
     const packed = await this.constructor.newestModel();
     if (packed.made_at <= this.packed.made_at) return;
-    const next = await this.constructor.prepared(packed);
+    const next = new this.constructor(packed, now);
+    try {
+      await next.catchUp(now);
+    } catch (error) {
+      next.pause?.();
+      throw error; // Then the one in use goes on.
+    }
+    this.pause?.();
+    Object.assign(next, { fetchedAt: now, caughtUp: true });
     // The functions of the other object would go on looking at that one, so only its data is taken over.
     for (const [key, value] of Object.entries(next)) {
       if (typeof value !== 'function' && !['timer', 'renewedAt', 'busy'].includes(key)) this[key] = value;

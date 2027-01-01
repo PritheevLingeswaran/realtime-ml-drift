@@ -57,29 +57,37 @@ https://realtime-ml-drift.vercel.app has no server, and is live anyway:
 3. About once a minute it fetches what is new and scores it in the browser (`frontend/js/live_*.js`). `tests/test_live_page.py`
    checks that scores, alerts and reasons are the same as those of the service.
 
-If a source does not answer, or the model is missing or too old, the page plays the recording.
+**It never plays a recording, and nobody has to do anything to keep it live:**
+
+| If this fails | The page |
+| --- | --- |
+| GitHub makes no new model | goes on with the last one, however old it is |
+| The model cannot be loaded | uses the copy in `frontend/models`, which is part of the website |
+| The official weather file | reads the archive of Iowa State University |
+| Wikipedia's list of recent changes | listens to Wikipedia's official streams |
+| All sources of a page at once | says "Reconnecting", tries again every minute, and goes on by itself |
 
 - **Weather** comes from aviationweather.gov, passed on by Vercel (`frontend/vercel.json`), or else from the archive of Iowa State
   University, which is some minutes behind. Averages can go back some hours more than a day.
 - **Wikipedia** comes from its [list of recent changes](https://www.mediawiki.org/wiki/API:RecentChanges). That is about 0.03 MB per
   minute instead of 5, but it does not say how many words and sources changed. So the model of the page is a smaller one: in the
   tests on two days, 39% and 40% of the flagged edits were undone, compared with 51% and 42% for the full one. Wikipedia limits
-  how much one address may ask, so the page can fall back to the recording in a large office.
+  how much one address may ask, for example in a large office. The page then uses the
+  [streams](https://wikitech.wikimedia.org/wiki/Event_Platform/EventStreams_HTTP_Service), which need 1 to 3 MB per minute, and stops them
+  while nobody looks at the page. It starts with the last six minutes then, so some editors are judged by less than an hour at first.
 - The edits of the last day are kept in the cache of GitHub Actions, without names. The published files name no edit and no editor.
 - The threshold and the drift score are those of the last training.
 - **GitHub skips most scheduled runs.** With one per hour, it started one in the first nine hours. So the schedule asks six times
   an hour, and each run looks after both models: `.github/model_age.sh` finds out which one is old, and if none is, the run ends
   after a few seconds.
-- **The page does not need a punctual timer.** It stays live with a model of up to three days. Of the weather, it then loads only
-  the last 12 hours, and older averages count as little as six readings. Flagging 1%, 57 to 58% of the alerts are right with a
+- **The page does not need a punctual timer.** Of the weather, it loads at most the
+  last 12 hours. If the model is older than that, its averages count as little as six readings. Flagging 1%, 57 to 58% of the alerts are right with a
   model of two or three days, compared with 63% for the service. Without that change it was 50% after one day. For
   Wikipedia, it is 34% with a model of four days, compared with 39%. `scripts/evaluate_page_models.py` measures both.
-- GitHub stops scheduled runs after 60 days without activity in the repository. They then have to be switched on again under
-  Actions.
+  A model that is months old was not good: one from December found dangerous weather in July no better than a simple rule.
+- GitHub stops scheduled runs after 60 days without activity in the repository. The page stays live, but its model gets older until
+  the runs are switched on again under Actions.
 - Each `live-data` branch holds a single commit that is replaced every time.
-
-A copy without a service, such as the one on Vercel, plays recordings of the weather and of Wikipedia (`frontend/demo`) if there is nothing live
-and says so. To record them again: `PYTHONPATH=. python scripts/record_demo.py`.
 
 ## Detection results by drift type
 

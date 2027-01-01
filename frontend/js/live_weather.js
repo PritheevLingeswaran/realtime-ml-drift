@@ -131,17 +131,17 @@ async function newest() {
   return readingsNow(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).text());
 }
 
-async function archived(since, stations) {
+async function archived(since, stations, seconds) {
   const moment = (t) => `${new Date(t * 1000).toISOString().slice(0, 16)}Z`;
   const fields = ['tmpf', 'dwpf', 'sknt', 'gust', 'vsby', 'alti', 'wxcodes'].map((f) => `data=${f}`).join('&');
   const how = 'tz=Etc/UTC&format=onlycomma&latlon=no&missing=empty&trace=empty&report_type=3&report_type=4';
   const span = `sts=${moment(since)}&ets=${moment(Date.now() / 1000 + 120)}`;
-  return readingsBefore(await (await load(`${ARCHIVE}?${fields}&${how}&${span}`)).text(), stations);
+  return readingsBefore(await (await load(`${ARCHIVE}?${fields}&${how}&${span}`, seconds)).text(), stations);
 }
 
 export class LiveWeather extends LivePage {
   static file = 'live-data/weather.json';
-  static tooOld = 72 * 3600;
+  static from = 'the weather stations';
   static renewAfter = 4500; // A new model is made every hour at best.
 
   constructor(packed, now) {
@@ -158,9 +158,11 @@ export class LiveWeather extends LivePage {
 
   // Everything between the making of the model and now, or the last hours of it.
   async catchUp(now) {
-    const readings = await archived(this.from - 1800, this.engine.stations);
+    const [before, latest] = await Promise.allSettled([archived(this.from - 1800, this.engine.stations, 90), newest(), this.#readWarnings(now)]);
+    const readings = [before, latest].flatMap((answer) => answer.value ?? []);
+    // One of the two is enough.
+    if (!readings.length) throw new Error('no readings');
     this.archivedAt = now;
-    await Promise.allSettled([newest().then((more) => readings.push(...more)), this.#readWarnings(now)]);
     this.replay(readings.sort((a, b) => a.ts - b.ts), this.from, now);
   }
 
@@ -175,9 +177,13 @@ export class LiveWeather extends LivePage {
     }
     // Stations can report twice between two looks at the official file, for example while the page was in the background.
     if (!direct || away > 120 || now - this.archivedAt > ARCHIVE_EVERY_S) {
-      const back = Math.max(1200, now - this.archivedAt + 1200);
-      readings = [...readings, ...await archived(now - back, this.engine.stations).catch(() => [])];
-      this.archivedAt = now;
+      const back = Math.min(LOAD_AT_MOST_S, Math.max(1200, now - this.archivedAt + 1200));
+      try {
+        readings = [...readings, ...await archived(now - back, this.engine.stations)];
+        this.archivedAt = now;
+      } catch (error) {
+        if (!direct) throw error;
+      }
     }
     const { stations } = this.engine;
     const seen = new Set();
