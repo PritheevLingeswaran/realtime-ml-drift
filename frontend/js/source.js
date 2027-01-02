@@ -62,6 +62,9 @@ export class LiveSource {
 }
 
 export async function connect() {
-  const health = await fetch('health');
-  return health.status === 404 ? PAGES.weather.open() : new LiveSource();
+  const health = await fetch('health', { cache: 'no-store' });
+  if (health.status === 404) return PAGES.weather.open();
+  // Only the service answers in JSON. An error page of the web server says nothing, so the caller asks again.
+  if (!health.headers.get('content-type')?.includes('json')) throw new Error(`status ${health.status}`);
+  return new LiveSource();
 }
