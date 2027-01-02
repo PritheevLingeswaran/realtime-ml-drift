@@ -35,6 +35,7 @@ export class LivePage {
     this.fetchedAt = this.renewedAt = 0;
     this.trouble = null;
     this.caughtUp = false;
+    this.closed = false;
   }
 
   static async newestModel() {
@@ -49,8 +50,7 @@ export class LivePage {
   static async open() {
     const packed = await this.newestModel();
     const page = new this(packed, Date.now() / 1000);
-    page.busy = true;
-    const ready = page.#next(Date.now() / 1000).finally(() => { page.busy = false; });
+    const ready = page.#work(page.#next(Date.now() / 1000));
     // A slow source must not keep the page from opening.
     await Promise.race([ready, new Promise((resolve) => setTimeout(resolve, OPEN_AFTER_S * 1000))]);
     if (!page.caughtUp) page.trouble = this.from;
@@ -59,8 +59,18 @@ export class LivePage {
   }
 
   close() {
+    this.closed = true;
     clearInterval(this.timer);
     this.pause?.();
+  }
+
+  // One thing at a time. What was still going on when the page was closed must not leave anything open.
+  #work(promise) {
+    this.busy = true;
+    return promise.finally(() => {
+      this.busy = false;
+      if (this.closed) this.pause?.();
+    });
   }
 
   get madeAt() {
@@ -115,9 +125,8 @@ export class LivePage {
     if (!document.hidden) this.seenAt = now;
     else if (now - (this.seenAt ?? now) > PAUSE_AFTER_S) this.pause?.();
     if (document.hidden || this.busy || now - this.fetchedAt < FETCH_EVERY_S) return;
-    this.busy = true;
     const old = now - this.packed.made_at > this.constructor.renewAfter && now - this.renewedAt > RENEW_EVERY_S;
-    (old && this.caughtUp ? this.#renew(now).catch(() => {}) : this.#next(now)).finally(() => { this.busy = false; });
+    this.#work(old && this.caughtUp ? this.#renew(now).catch(() => {}) : this.#next(now));
   }
 
   async #next(now) {
@@ -149,7 +158,7 @@ export class LivePage {
     Object.assign(next, { fetchedAt: now, caughtUp: true });
     // The functions of the other object would go on looking at that one, so only its data is taken over.
     for (const [key, value] of Object.entries(next)) {
-      if (typeof value !== 'function' && !['timer', 'renewedAt', 'busy'].includes(key)) this[key] = value;
+      if (typeof value !== 'function' && !['timer', 'renewedAt', 'busy', 'closed'].includes(key)) this[key] = value;
     }
   }
 

@@ -48,6 +48,9 @@
 - Test the weather model in July, in a hurricane, in four periods of December, and with the official warnings of Canada and Europe. The first result
   came from a stormy week and was too good for other weeks. The README shows all periods now.
 - The page starts again by itself if one of its files does not arrive.
+- Final check of the website. The page no longer waits for a service for good if the first answer is an error page, shows the
+  edits of Wikipedia's streams at once and not a minute later, closes the streams when another page is opened, and asks the
+  weather archive less often when it refuses.
 - The weather training for the website tries each download again. If the archive stays silent, the page keeps its model.
 - Explain the project in a 5-minute video. The README links to it.
 - Shorten the README. Questions, bugs and speed are in `docs/questions.md`.

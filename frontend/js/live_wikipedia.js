@@ -18,6 +18,7 @@ const STREAMS = 'https://stream.wikimedia.org/v2/stream/mediawiki.page_change.v1
 const STREAM_BACK_S = 360;
 const TAGS_WITHIN_S = 20; // The tags of an edit arrive a bit later.
 const SILENT_S = 60;
+const ACCOUNTS_FOR_S = 3600; // New editors soon have more edits than when they were looked up.
 
 /* ---------- Edits ---------- */
 
@@ -66,12 +67,12 @@ export function fromStream(event) {
   };
 }
 
-class EditStream {
+export class EditStream {
   constructor(since) {
     this.edits = [];
     this.tags = new Map();
     this.heardAt = Date.now() / 1000;
-    this.reached = 0;
+    this.reached = { edits: 0, tags: 0 };
     // The browser connects again by itself, and goes on where it was.
     this.events = new EventSource(`${STREAMS}?since=${new Date(since * 1000).toISOString()}`);
     this.events.onmessage = ({ data }) => this.#hear(JSON.parse(data));
@@ -79,11 +80,12 @@ class EditStream {
 
   #hear(event) {
     this.heardAt = Date.now() / 1000;
-    this.reached = Date.parse(event.meta.dt) / 1000;
+    const areTags = event.meta.stream.includes('tags');
+    this.reached[areTags ? 'tags' : 'edits'] = Date.parse(event.meta.dt) / 1000;
     if (event.wiki_id !== 'enwiki') return;
-    if (event.meta.stream.includes('tags')) {
+    if (areTags) {
       const id = event.revision.rev_id;
-      this.tags.set(id, new Set([...this.tags.get(id) ?? [], ...event.tags.map((t) => t.tag_name)]));
+      this.tags.set(id, new Set([...this.tags.get(id) ?? [], ...(event.tags ?? []).map((t) => t.tag_name)]));
       if (this.tags.size > 20000) this.tags.delete(this.tags.keys().next().value);
       return;
     }
@@ -91,12 +93,12 @@ class EditStream {
     if (edit) this.edits.push(edit);
   }
 
-  // Waits until everything up to now has arrived.
+  // Waits until everything up to now has arrived. The older tags all come before the first edit.
   async ready() {
     for (let i = 0; i < 60; i += 1) {
       const now = Date.now() / 1000;
       if (now - this.heardAt > SILENT_S) break;
-      if (now - this.reached < 15) return;
+      if (now - Math.min(this.reached.edits, this.reached.tags) < 15) return;
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
     throw new Error('the stream is silent');
@@ -203,7 +205,7 @@ export class LiveWikipedia extends LivePage {
     super(packed);
     this.engine = new WikipediaEngine(packed);
     this.accounts = new Map();
-    this.confirmedAt = this.askAgainAt = this.lastSeen = 0;
+    this.confirmedAt = this.askAgainAt = this.lastSeen = this.accountsAt = 0;
     this.stream = null;
     this.about = `This is live. Your browser reads the recent changes of English Wikipedia about once a minute and scores them itself. The model learned ${this.madeAt} from edits which other editors undid. A flagged edit needs a look. That does not mean that it is wrong.`;
   }
@@ -217,12 +219,16 @@ export class LiveWikipedia extends LivePage {
     }
     const edits = await Promise.all(changes.map(async (c) => ({
       event_id: String(c.revid), ts: Date.parse(c.timestamp) / 1000, entity_id: await codeOf(c.user),
-      fields: toFields(c, this.accounts.get(c.user), this.packed), only: !scored(c), undone: c.tags.includes(UNDONE),
+      fields: toFields(c, this.accounts.get(c.user), this.packed), only: !scored(c),
     })));
     return edits.sort((a, b) => a.ts - b.ts || a.event_id - b.event_id);
   }
 
   async #newest(now, since, scoreSince) {
+    if (now - this.accountsAt > ACCOUNTS_FOR_S) {
+      this.accounts.clear();
+      this.accountsAt = now;
+    }
     if (!this.stream && now >= this.askAgainAt) {
       try {
         return await this.#edits(await changesSince(since), scoreSince);
@@ -231,14 +237,15 @@ export class LiveWikipedia extends LivePage {
       }
     }
     this.stream ??= new EditStream(Math.max(now - STREAM_BACK_S, this.lastSeen - 60));
+    const { stream } = this; // The page can be paused while this waits.
     try {
-      await this.stream.ready();
+      await stream.ready();
     } catch (error) {
       this.pause();
       this.askAgainAt = Math.min(this.askAgainAt, now + 120);
       throw error;
     }
-    const heard = this.stream.take(now);
+    const heard = stream.take(now);
     for (const { change, account } of heard) this.accounts.set(change.user, account);
     return this.#edits(heard.map(({ change }) => change), 0);
   }

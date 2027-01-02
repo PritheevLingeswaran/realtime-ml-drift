@@ -152,7 +152,7 @@ export class LiveWeather extends LivePage {
     this.found = this.from > packed.until ? [] : [...packed.alerts].reverse();
     this.samples = packed.samples.map((s) => this.sample(s));
     this.warned = [];
-    this.archivedAt = this.warningsAt = 0;
+    this.archivedAt = this.archiveAskedAt = this.warningsAt = 0;
     this.about = `This is live. Your browser fetches new readings from weather stations all over the world about once a minute and scores them itself. The model learned ${this.madeAt} from official warnings in the USA. For your safety, follow official warnings and not this page.`;
   }
 
@@ -162,7 +162,7 @@ export class LiveWeather extends LivePage {
     const readings = [before, latest].flatMap((answer) => answer.value ?? []);
     // One of the two is enough.
     if (!readings.length) throw new Error('no readings');
-    this.archivedAt = now;
+    this.archivedAt = this.archiveAskedAt = now;
     this.replay(readings.sort((a, b) => a.ts - b.ts), this.from, now);
   }
 
@@ -176,7 +176,10 @@ export class LiveWeather extends LivePage {
       direct = false;
     }
     // Stations can report twice between two looks at the official file, for example while the page was in the background.
-    if (!direct || away > 120 || now - this.archivedAt > ARCHIVE_EVERY_S) {
+    // If the archive refuses, it is left alone for a while, as long as the official file answers.
+    const due = now - this.archivedAt > ARCHIVE_EVERY_S && now - this.archiveAskedAt > ARCHIVE_EVERY_S;
+    if (!direct || away > 120 || due) {
+      this.archiveAskedAt = now;
       const back = Math.min(LOAD_AT_MOST_S, Math.max(1200, now - this.archivedAt + 1200));
       try {
         readings = [...readings, ...await archived(now - back, this.engine.stations)];

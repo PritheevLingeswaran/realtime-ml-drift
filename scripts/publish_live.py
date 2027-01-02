@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import http.client
 import json
 import sys
 import tempfile
@@ -52,6 +53,8 @@ SAMPLE_S = 10.0
 ALERTS = 100
 # The archive is run by a university, and sometimes does not answer for some minutes.
 TRY_AGAIN_S = (20.0, 60.0, 180.0)
+# No connection, no answer in time, an error of the server, or a download that was cut off.
+NO_ANSWER = (OSError, http.client.HTTPException)
 ALERT_FIELDS = (
     "event_id", "ts", "entity_id", "score", "threshold", "severity", "reason", "reasons", "metadata", "learn", "confirmed",
 )  # fmt: skip
@@ -201,7 +204,7 @@ def patiently(fetch: Callable[[str], bytes]) -> Callable[[str], bytes]:
         for wait in TRY_AGAIN_S:
             try:
                 return fetch(url)
-            except OSError as ex:  # No connection, no answer in time, or an error of the server.
+            except NO_ANSWER as ex:
                 print(f"{ex!r}, trying again in {wait:.0f} seconds", file=sys.stderr, flush=True)
                 time.sleep(wait)
         return fetch(url)
@@ -219,7 +222,7 @@ def main() -> None:
     source._fetch = patiently(source._download)
     try:
         events = source.events(source._history())
-    except OSError as ex:
+    except NO_ANSWER as ex:
         # The page goes on with the model it has, and the next run is at most some hours away.
         print(f"::warning::nothing is published, a source does not answer: {ex!r}")
         return
