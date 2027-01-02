@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import http.client
 import json
 import random
 import re
 import shutil
 import subprocess
 import time
-import urllib.error
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -196,7 +196,7 @@ def test_stations_have_names_and_zones() -> None:
 def test_a_silent_archive_is_asked_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     waited: list[float] = []
     monkeypatch.setattr(publish_live.time, "sleep", waited.append)
-    answers: list[Any] = [TimeoutError("no answer"), urllib.error.URLError("no connection"), b"readings"]
+    answers: list[Any] = [TimeoutError("no answer"), http.client.IncompleteRead(b"read"), b"readings"]
 
     def fetch(url: str) -> bytes:
         answer = answers.pop(0)
@@ -326,6 +326,31 @@ def test_the_website_has_its_own_model(name: str, compared: dict[str, Any]) -> N
     assert own["state"]["model_kind"] == "fraud" and own["model"]["trees"]
     everywhere = set(compared["packed"]) - {"stations", "samples", "alerts"}
     assert everywhere <= set(own)
+
+
+@needs_node
+def test_the_page_waits_for_both_streams(tmp_path: Path) -> None:
+    """All old tags arrive before the first edit. Once, the page took that for everything and showed no edits."""
+    now = int(time.time())
+    edit = {**_edit(random.Random(4), 1, now - 60), "tags": []}
+    event = _in_the_streams(edit)
+    meta = {"dt": _iso(now), "stream": "mediawiki.page_change.v1"}
+    tags = {
+        "wiki_id": "enwiki", "meta": {**meta, "stream": "mediawiki.revision_tags_change.v1"},
+        "revision": {"rev_id": edit["id"]}, "tags": [{"tag_name": "mw-reverted"}, {"tag_name": "possible vandalism"}],
+    }  # fmt: skip
+    answer = _page(tmp_path, "stream", {"tags": [tags], "edits": [{**event, "meta": meta}]})
+    assert answer == {"waits": [True, False], "revision": edit["id"], "tags": ["mw-reverted", "possible vandalism"], "undone": True}
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("status", "kind", "opens"),
+    [(404, "text/html", "page"), (200, "application/json", "service"), (403, "text/html", "asks again"), (502, "text/html", "asks again")],
+)
+def test_an_error_of_the_web_server_is_not_a_service(tmp_path: Path, status: int, kind: str, opens: str) -> None:
+    """The page would wait for that service for good."""
+    assert _page(tmp_path, "connect", {"status": status, "kind": kind}) == {"opens": opens}
 
 
 def test_edits_are_kept_between_two_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
