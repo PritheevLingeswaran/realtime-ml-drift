@@ -24,6 +24,10 @@ or better. Learning from Canadian warnings did not change that, so I left it out
 Yes, but less well: in July, 23 to 29% of the alerts were right, and 9 to 10% with the simple rule. It has to learn from recent weather
 for that. A model from December was no better than the simple rule.
 
+**Does it notice a hurricane?**
+Yes, but not better than a simple rule. During Hurricane Helene, 53 to 65% of the alerts of the learned model were right, and 66 to 72%
+when flagging the strongest gusts. The days before were calm, so the model had seen few storms. The anomaly model reached 70 to 73%.
+
 **Why are the numbers so different from week to week?**
 In calm weeks there is hardly any dangerous weather to find. My first test was in a stormy week and gave 61%. Over four periods in
 December it is 25%, and 18% with the simple rule. That is why I test several periods and several random choices of stations.

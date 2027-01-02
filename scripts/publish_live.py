@@ -15,6 +15,7 @@ import json
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,8 @@ PROMOTE_BEFORE_S = 3 * 3600.0
 HISTORY_S = 3600.0
 SAMPLE_S = 10.0
 ALERTS = 100
+# The archive is run by a university, and sometimes does not answer for some minutes.
+TRY_AGAIN_S = (20.0, 60.0, 180.0)
 ALERT_FIELDS = (
     "event_id", "ts", "entity_id", "score", "threshold", "severity", "reason", "reasons", "metadata", "learn", "confirmed",
 )  # fmt: skip
@@ -191,6 +194,21 @@ def publish(events: Labelled) -> dict[str, Any]:
             return pack(state, client, events, samples)
 
 
+def patiently(fetch: Callable[[str], bytes]) -> Callable[[str], bytes]:
+    """Tries each download again if there is no answer, and not the whole day from the start."""
+
+    def download(url: str) -> bytes:
+        for wait in TRY_AGAIN_S:
+            try:
+                return fetch(url)
+            except OSError as ex:  # No connection, no answer in time, or an error of the server.
+                print(f"{ex!r}, trying again in {wait:.0f} seconds", file=sys.stderr, flush=True)
+                time.sleep(wait)
+        return fetch(url)
+
+    return download
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", type=Path, required=True)
@@ -198,7 +216,13 @@ def main() -> None:
 
     case = UseCase.model_validate(load_yaml("configs/use_cases/weather.yaml")["events"])
     source = WeatherSource(WeatherConfig(), case.event_model(), None)  # type: ignore[arg-type]
-    events = source.events(source._history())
+    source._fetch = patiently(source._download)
+    try:
+        events = source.events(source._history())
+    except OSError as ex:
+        # The page goes on with the model it has, and the next run is at most some hours away.
+        print(f"::warning::nothing is published, a source does not answer: {ex!r}")
+        return
     if not events or time.time() - events[-1][0].ts > 3600:
         sys.exit("no recent readings, so nothing is published")
     try:

@@ -36,15 +36,16 @@ How many of the flagged 1% were right, on real data the model had not seen:
 | Weather in the USA, a stormy week in December | 34% | **62%** |
 | Weather in the USA, four periods in December | 18% | **25%** |
 | Weather in the USA, July | 9% | **23%** |
+| Weather in the USA, Hurricane Helene 2024 | **66%** | 53% |
 | Weather in Canada, four periods in December | **35%** | 24% |
 | Weather in Europe, December | 20% | 20% |
 | Wikipedia, Thursday | 30% | **51%** |
 | Wikipedia, Sunday | 20% | **42%** |
 
 Right means: under an official warning, or undone later. The alternatives are the strongest gusts, and Wikipedia's own score,
-which has a harder task. So for weather, learning from warnings helps in the USA, where the warnings come from, and not elsewhere. In calm
-weeks, most alerts are false. At this setting most cases are missed: it finds 7 to 9% of the readings under a warning in the December
-and July tests, and 12% to 19% of the undone edits. The smaller Wikipedia model of the website reaches about 40%.
+which has a harder task. So for weather, learning from warnings helps in the USA in most periods, but not in a hurricane, and not in other countries. In
+calm weeks, most alerts are false. At this setting most cases are missed: it finds 6 to 9% of the readings under a warning in the December,
+July and hurricane tests, and 12% to 19% of the undone edits. The smaller Wikipedia model of the website reaches about 40%.
 [All tests and their limits](docs/evaluation_public_data.md)
 
 ## How It Works

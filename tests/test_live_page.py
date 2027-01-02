@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import time
+import urllib.error
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from scripts import publish_live
 from scripts import publish_live_wikipedia as wikipedia
 from scripts.publish_live import config_in, pack, run
 from src.api.app import create_app
@@ -189,6 +191,29 @@ def test_the_pages_read_only_from_known_places() -> None:
 
 def test_stations_have_names_and_zones() -> None:
     assert isinstance(STATIONS[CODES[0]], Station) and len(IN_THE_USA) == 130
+
+
+def test_a_silent_archive_is_asked_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    waited: list[float] = []
+    monkeypatch.setattr(publish_live.time, "sleep", waited.append)
+    answers: list[Any] = [TimeoutError("no answer"), urllib.error.URLError("no connection"), b"readings"]
+
+    def fetch(url: str) -> bytes:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer  # type: ignore[no-any-return]
+
+    assert publish_live.patiently(fetch)("https://archive") == b"readings" and waited == [20.0, 60.0]
+
+    # If it stays silent, the page keeps its model, and the run is not a failure.
+    def silent(self: Any, url: str) -> bytes:
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(publish_live.WeatherSource, "_download", silent)
+    monkeypatch.setattr("sys.argv", ["publish_live.py", "--out", str(tmp_path / "weather.json")])
+    publish_live.main()
+    assert "nothing is published" in capsys.readouterr().out and not (tmp_path / "weather.json").exists()
 
 
 # Wikipedia
