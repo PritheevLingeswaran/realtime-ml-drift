@@ -48,6 +48,7 @@
 - Test the weather model in July, in a hurricane, in four periods of December, and with the official warnings of Canada and Europe. The first result
   came from a stormy week and was too good for other weeks. The README shows all periods now.
 - The page starts again by itself if one of its files does not arrive.
+- The weather training for the website tries each download again. If the archive stays silent, the page keeps its model.
 - Explain the project in a 5-minute video. The README links to it.
 - Shorten the README. Questions, bugs and speed are in `docs/questions.md`.
 - Values between -0.5 and 0 no longer read "-0".
